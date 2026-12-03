@@ -140,6 +140,7 @@ const OnlineExamTaking = () => {
   const [timerWarning, setTimerWarning] = useState(false);
   const [isTimerActive, setIsTimerActive] = useState(false);
   const timerRef = useRef(null);
+  const handleSubmitRef = useRef(null);
   const [recordings, setRecordings] = useState({});
   const [isRecording, setIsRecording] = useState(false);
   const [recordingQuestionId, setRecordingQuestionId] = useState(null);
@@ -398,7 +399,7 @@ const OnlineExamTaking = () => {
             });
             setIsTimerActive(false);
             setAutoSubmitted(true);
-            handleSubmit();
+            handleSubmitRef.current?.();
             return 0;
           }
 
@@ -875,6 +876,7 @@ const OnlineExamTaking = () => {
       setIsSubmitting(false);
     }
   };
+  handleSubmitRef.current = handleSubmit;
 
   if (loading) return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 flex items-center justify-center">

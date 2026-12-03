@@ -182,4 +182,41 @@ describe('student exam endpoints', () => {
     );
     expect(response.json.mock.calls[0][0].data.score).toBe(50);
   });
+
+  test('grades option-value student answers against letter-based correct_answer keys', async () => {
+    Test.findById.mockResolvedValue({
+      _id: 'test-2',
+      title: 'NUMBER SERIES TEST',
+      module_id: 'CRT',
+      test_type: 'online_exam',
+      duration: 20,
+      target_campus_ids: [],
+      target_batch_ids: [],
+      questions: [
+        { id: 'q1', text: '5, 11, 23, 47, ?', options: [89, 95, 107, 119], correct_answer: 'B' },
+        { id: 'q2', text: '2, 6, 18, 54, ?', options: [108, 162, 136, 150], correct_answer: 'B' },
+        { id: 'q3', text: '0, 1, 2, 3', options: [0, 1, 2, 3], correct_answer: 'C' }
+      ]
+    });
+    ExamAttempt.findOneAndUpdate.mockResolvedValue({ _id: 'attempt-2' });
+    const response = makeResponse();
+
+    await studentController.submitOnlineExam({
+      params: { id: 'test-2' },
+      user: { id: 'student-1' },
+      body: {
+        attempt_id: 'attempt-2',
+        time_taken_ms: 45000,
+        answers: { q1: '95', q2: '108', q3: '2' }
+      }
+    }, response);
+
+    const [resultData] = Result.mock.calls[0];
+    expect(resultData.correct_answers).toBe(2);
+    expect(resultData.total_questions).toBe(3);
+    expect(resultData.percentage).toBe(67);
+    expect(resultData.answers.map((a) => a.is_correct)).toEqual([true, false, true]);
+    expect(resultData.answers[0].correct_answer_text).toBe('95');
+    expect(response.json.mock.calls[0][0].data.score).toBe(67);
+  });
 });

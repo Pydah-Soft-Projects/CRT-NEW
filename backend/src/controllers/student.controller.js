@@ -8,6 +8,50 @@ const questionBankService = require('../services/questionBank.service');
 const sdmsService = require('../services/sdms.service');
 const { toStudentTest } = require('../services/studentTestView.service');
 
+/**
+ * Resolve an option letter (A-F) or index to its option text/value.
+ * Checks direct option-value matches first so numeric values like "1" are not
+ * misinterpreted as option indices when options contain numbers.
+ */
+const resolveOptionText = (val, options) => {
+  if (val === undefined || val === null || val === '') return '';
+  const str = String(val).trim();
+  if (Array.isArray(options) && options.length > 0) {
+    const found = options.find((o) => String(o).trim().toLowerCase() === str.toLowerCase());
+    if (found !== undefined) return String(found).trim();
+
+    const letters = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const lIdx = letters.indexOf(str.toLowerCase());
+    if (lIdx !== -1 && options[lIdx] !== undefined) return String(options[lIdx]).trim();
+
+    const nIdx = parseInt(str, 10);
+    if (!isNaN(nIdx) && nIdx >= 0 && nIdx < options.length && str === String(nIdx)) {
+      return String(options[nIdx]).trim();
+    }
+  } else if (options && typeof options === 'object') {
+    const foundKey = Object.keys(options).find((k) => String(options[k]).trim().toLowerCase() === str.toLowerCase());
+    if (foundKey !== undefined) return String(options[foundKey]).trim();
+
+    const upper = str.toUpperCase();
+    if (options[upper] !== undefined) return String(options[upper]).trim();
+  }
+  return str;
+};
+
+const isMcqAnswerCorrect = (userAns, correctAns, options) => {
+  if (userAns === undefined || userAns === null || correctAns === undefined || correctAns === null) {
+    return false;
+  }
+  const rawUser = String(userAns).trim().toLowerCase();
+  const rawCorrect = String(correctAns).trim().toLowerCase();
+  if (!rawUser || !rawCorrect) return false;
+  if (rawUser === rawCorrect) return true;
+
+  const resolvedUser = resolveOptionText(userAns, options).toLowerCase();
+  const resolvedCorrect = resolveOptionText(correctAns, options).toLowerCase();
+  return Boolean(resolvedUser && resolvedCorrect && resolvedUser === resolvedCorrect);
+};
+
 const getUserId = (req) => {
   if (req?.user?.auth_source === 'sdms') return null;
   const rawId = req?.user?._id || req?.user?.id;
@@ -361,8 +405,8 @@ exports.submitOnlineExam = async (req, res) => {
       const qKey = q.question_id ?? q._id ?? q.id ?? idx;
       const userAns = answersMap[qKey] !== undefined ? answersMap[qKey] : answersMap[idx];
       const correctAns = q.correct_answer;
-      const isCorrect = userAns !== undefined && correctAns !== undefined &&
-        String(userAns).trim().toLowerCase() === String(correctAns).trim().toLowerCase();
+      const isCorrect = isMcqAnswerCorrect(userAns, correctAns, q.options);
+      const resolvedCorrectText = resolveOptionText(correctAns, q.options) || (correctAns === undefined ? '' : String(correctAns));
       if (isCorrect) correctCount++;
       return {
         question_id: String(qKey),
@@ -370,7 +414,7 @@ exports.submitOnlineExam = async (req, res) => {
         question_type: q.question_type || 'mcq',
         student_answer: userAns === undefined ? '' : String(userAns),
         correct_answer: correctAns === undefined ? '' : String(correctAns),
-        correct_answer_text: correctAns === undefined ? '' : String(correctAns),
+        correct_answer_text: resolvedCorrectText,
         is_correct: isCorrect,
         marks_obtained: isCorrect ? 1 : 0,
         max_marks: 1
@@ -668,8 +712,7 @@ exports.submitPracticeTest = async (req, res) => {
     const detailedAnswers = qList.map((q, idx) => {
       const qId = q.question_id || q._id || q.id || String(idx);
       const userAns = answers ? answers[qId] : undefined;
-      const isCorrect = userAns !== undefined && q.correct_answer !== undefined &&
-        String(userAns).trim().toLowerCase() === String(q.correct_answer).trim().toLowerCase();
+      const isCorrect = isMcqAnswerCorrect(userAns, q.correct_answer, q.options);
       if (isCorrect) correctCount++;
       return {
         question_id: qId,
