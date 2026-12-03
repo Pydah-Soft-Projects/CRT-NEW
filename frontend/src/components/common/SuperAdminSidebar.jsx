@@ -5,6 +5,7 @@ import {
   LayoutDashboard, 
   GraduationCap, 
   FilePlus, 
+  Sparkles,
   BarChart, 
   Activity, 
   Users 
@@ -25,11 +26,13 @@ const SuperAdminSidebar = () => {
     { section: 'MANAGEMENT', name: 'Student Management', path: '/superadmin/students', icon: GraduationCap, module: 'students' },
     { section: 'MANAGEMENT', name: 'Test Management', path: '/superadmin/tests', icon: FilePlus, module: 'tests' },
     { section: 'MANAGEMENT', name: 'CRT & Versant', path: '/superadmin/crt-upload', icon: FilePlus, module: 'crt_upload' },
+    { section: 'MANAGEMENT', name: 'AI Question Settings', path: '/superadmin/ai-settings', icon: Sparkles, module: 'crt_upload' },
     { section: 'ANALYTICS', name: 'Results Management', path: '/superadmin/results', icon: BarChart, module: 'results' },
     { section: 'ANALYTICS', name: 'Progress Tracking', path: '/superadmin/progress-tracking', icon: Activity, module: 'progress_tracking' },
     { section: 'ADMINISTRATION', name: 'User Management', path: '/superadmin/user-management', icon: Users, module: 'user_management' },
   ];
 
+  // Filter links dynamically based on read permission
   const navLinks = isSuperAdmin
     ? allNavLinks
     : allNavLinks.filter(link => link.module === 'dashboard' || hasPermission(link.module, 'read'));
