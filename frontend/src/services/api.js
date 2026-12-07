@@ -19,7 +19,7 @@ if (!API_URL) {
   } else {
     // In production, use direct backend access
     API_URL = 'https://crt-backend.raviburaga.shop'
-}
+  }
 }
 
 // For development, always use the proxy regardless of VITE_API_URL
@@ -64,13 +64,13 @@ api.interceptors.request.use(
       console.log('Sending Authorization header:', token)
       config.headers.Authorization = `Bearer ${token}`
     }
-    
+
     // If we are sending FormData, we need to let the browser set the Content-Type
     // which will include the boundary.
     if (config.data instanceof FormData) {
       delete config.headers['Content-Type']
     }
-    
+
     console.log('API Request:', config.method?.toUpperCase(), config.url)
     return config
   },
@@ -88,12 +88,12 @@ api.interceptors.response.use(
   },
   async (error) => {
     console.error('API Response Error:', error.response?.status, error.config?.url, error.message)
-    
+
     // Handle 404 errors
     if (error.response?.status === 404) {
       console.error('404 Error - Endpoint not found:', error.config?.url)
     }
-    
+
     // Handle CORS errors specifically
     if (error.message === 'Network Error' || error.code === 'ERR_NETWORK') {
       console.error('CORS/Network Error detected. This might be due to:')
@@ -109,7 +109,7 @@ api.interceptors.response.use(
       console.error('Expected backend URL: https://crt-backend.raviburaga.shop')
 
     }
-    
+
     const originalRequest = error.config
 
     if (error.response?.status === 401 && !originalRequest._retry) {
@@ -123,10 +123,10 @@ api.interceptors.response.use(
             `${API_URL}/auth/refresh`,
             { refresh_token: refreshToken }
           )
-          
+
           const { access_token } = response.data.data
           localStorage.setItem('access_token', access_token)
-          
+
           originalRequest.headers.Authorization = `Bearer ${access_token}`
           return api(originalRequest)
         }
@@ -386,6 +386,10 @@ export const createOnlineTest = async (testData) => {
   return api.post('/test-management/create-online-test', testData);
 };
 
+export const updateTest = async (testId, testData) => {
+  return api.put(`/test-management/tests/${testId}`, testData);
+};
+
 export const deleteTest = async (testId) => {
   return api.delete(`/test-management/tests/${testId}`);
 };
@@ -475,11 +479,11 @@ export const getUnlockedModules = async () => {
 };
 
 export const getGrammarProgress = async () => {
-    return api.get('/student/grammar-progress');
+  return api.get('/student/grammar-progress');
 };
 
 export const getTestResultById = async (testId) => {
-    return api.get(`/student/test-result/${testId}`);
+  return api.get(`/student/test-result/${testId}`);
 };
 
 
@@ -624,4 +628,4 @@ export const saveAiApprovedQuestions = async (data) => {
   return api.post('/admin/ai-question-generation/save-approved', data);
 };
 
-export default api;
+export default api;

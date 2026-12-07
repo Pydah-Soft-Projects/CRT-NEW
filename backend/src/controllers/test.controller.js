@@ -310,6 +310,89 @@ exports.deleteTest = async (req, res) => {
 };
 
 /**
+ * Update a test's details and schedule window (title, description, duration, startDateTime, endDateTime, status)
+ */
+exports.updateTest = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const test = await Test.findById(id);
+    if (!test) {
+      return res.status(404).json({ success: false, message: 'Test not found' });
+    }
+    if (req.user.role !== 'superadmin') {
+      const scope = req.sdmsScope || {};
+      if (
+        !testIncludesSdmsScope(test, scope) ||
+        (scope.collegeId && !(test.target_college_ids || []).map(Number).includes(scope.collegeId)) ||
+        (scope.courseId && !(test.target_course_ids || []).map(Number).includes(scope.courseId))
+      ) {
+        return res.status(403).json({ success: false, message: 'This test is outside your management scope.' });
+      }
+    }
+
+    const { title, description, duration, endDateTime, status } = req.body || {};
+
+    if (title !== undefined) {
+      const trimmedTitle = String(title).trim();
+      if (!trimmedTitle) {
+        return res.status(400).json({ success: false, message: 'Test title cannot be empty.' });
+      }
+      test.title = trimmedTitle;
+    }
+
+    if (description !== undefined) {
+      test.description = String(description).trim();
+    }
+
+    if (duration !== undefined) {
+      const parsedDuration = Number(duration);
+      if (!Number.isFinite(parsedDuration) || parsedDuration <= 0) {
+        return res.status(400).json({ success: false, message: 'Duration must be a positive number of minutes.' });
+      }
+      test.duration = parsedDuration;
+    }
+
+    if (endDateTime !== undefined) {
+      if (endDateTime === null || endDateTime === '') {
+        test.endDateTime = null;
+      } else {
+        const parsedEnd = new Date(endDateTime);
+        if (isNaN(parsedEnd.getTime())) {
+          return res.status(400).json({ success: false, message: 'Invalid end date/time.' });
+        }
+        test.endDateTime = parsedEnd;
+      }
+    }
+
+    if (test.startDateTime && test.endDateTime && new Date(test.endDateTime) <= new Date(test.startDateTime)) {
+      return res.status(400).json({ success: false, message: 'End date & time must be after start date & time.' });
+    }
+
+    if (status !== undefined && ['active', 'inactive', 'closed'].includes(String(status))) {
+      test.status = String(status);
+    }
+
+    await test.save();
+
+    return res.json({
+      success: true,
+      message: 'Test updated successfully',
+      data: {
+        _id: test._id,
+        title: test.title,
+        description: test.description,
+        duration: test.duration,
+        startDateTime: test.startDateTime,
+        endDateTime: test.endDateTime,
+        status: test.status
+      }
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
  * Calculate Student Count for target selection
  */
 exports.getStudentCount = async (req, res) => {

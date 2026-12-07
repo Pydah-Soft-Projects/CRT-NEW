@@ -11,6 +11,8 @@ router.use(authenticateToken);
 router.get('/modules', testController.getModules);
 router.get('/levels', testController.getLevels);
 router.get('/tests', authorizeRoles('superadmin', 'campus_admin', 'course_admin'), requireSdmsAssignment, testController.getAllTests);
+router.put('/tests/:id', authorizeRoles('superadmin', 'campus_admin', 'course_admin'), requireSdmsAssignment, testController.updateTest);
+router.patch('/tests/:id', authorizeRoles('superadmin', 'campus_admin', 'course_admin'), requireSdmsAssignment, testController.updateTest);
 router.delete('/tests/:id', authorizeRoles('superadmin', 'campus_admin', 'course_admin'), requireSdmsAssignment, testController.deleteTest);
 router.get('/questions', authorizeRoles('superadmin', 'campus_admin', 'course_admin'), testController.getQuestions);
 

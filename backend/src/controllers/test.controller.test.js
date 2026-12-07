@@ -80,3 +80,64 @@ describe('SDMS speaking exam submission', () => {
     expect(response.json.mock.calls[0][0].success).toBe(true);
   });
 });
+
+describe('test updateTest endpoint', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  test('updates title, duration, and endDateTime for superadmin', async () => {
+    const save = jest.fn().mockResolvedValue(true);
+    Test.findById.mockResolvedValue({
+      _id: 'test-1',
+      title: 'Old Title',
+      description: 'Old Desc',
+      duration: 30,
+      startDateTime: new Date('2026-12-02T09:00:00Z'),
+      endDateTime: new Date('2026-12-07T09:00:00Z'),
+      status: 'active',
+      save
+    });
+    const response = makeResponse();
+
+    await testController.updateTest({
+      params: { id: 'test-1' },
+      user: { role: 'superadmin' },
+      body: {
+        title: 'NUMBER SERIES TEST',
+        duration: 45,
+        endDateTime: '2026-12-15T18:00:00.000Z'
+      }
+    }, response);
+
+    expect(save).toHaveBeenCalled();
+    expect(response.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        success: true,
+        data: expect.objectContaining({
+          title: 'NUMBER SERIES TEST',
+          duration: 45,
+          endDateTime: new Date('2026-12-15T18:00:00.000Z')
+        })
+      })
+    );
+  });
+
+  test('rejects endDateTime earlier than startDateTime', async () => {
+    const save = jest.fn();
+    Test.findById.mockResolvedValue({
+      _id: 'test-1',
+      startDateTime: new Date('2026-12-10T09:00:00Z'),
+      endDateTime: new Date('2026-12-12T09:00:00Z'),
+      save
+    });
+    const response = makeResponse();
+
+    await testController.updateTest({
+      params: { id: 'test-1' },
+      user: { role: 'superadmin' },
+      body: { endDateTime: '2026-12-08T09:00:00.000Z' }
+    }, response);
+
+    expect(response.status).toHaveBeenCalledWith(400);
+    expect(save).not.toHaveBeenCalled();
+  });
+});
