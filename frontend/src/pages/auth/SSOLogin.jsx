@@ -12,7 +12,7 @@
 
 import React, { useEffect, useRef, useState, useContext } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { AuthContext } from '../../contexts/AuthContext'
+import { AuthContext, persistUserToStorage } from '../../contexts/AuthContext'
 import { Loader2 } from 'lucide-react'
 import axios from 'axios'
 
@@ -69,7 +69,7 @@ const SSOLogin = () => {
         // 1. Persist tokens to localStorage (same as normal login)
         localStorage.setItem('access_token',  access_token)
         localStorage.setItem('refresh_token', refresh_token)
-        localStorage.setItem('user',          JSON.stringify(user))
+        persistUserToStorage(user)
 
         // 2. Update AuthContext React state immediately so ProtectedRoute
         //    sees isAuthenticated=true before navigate() fires.

@@ -3,6 +3,34 @@ import { authService } from '../services/auth'
 
 export const AuthContext = React.createContext();
 
+const sanitizeUserForStorage = (userObj, stripAllPhotos = false) => {
+  if (!userObj || typeof userObj !== 'object') return userObj
+  const copy = { ...userObj }
+  const isLargePhoto = (val) =>
+    typeof val === 'string' && (val.startsWith('data:') || val.length > 4096)
+
+  if (stripAllPhotos || isLargePhoto(copy.photo)) {
+    delete copy.photo
+  }
+  if (stripAllPhotos || isLargePhoto(copy.student_photo)) {
+    delete copy.student_photo
+  }
+  return copy
+}
+
+export const persistUserToStorage = (userObj) => {
+  if (!userObj) return
+  try {
+    localStorage.setItem('user', JSON.stringify(sanitizeUserForStorage(userObj, false)))
+  } catch (err) {
+    try {
+      localStorage.setItem('user', JSON.stringify(sanitizeUserForStorage(userObj, true)))
+    } catch (innerErr) {
+      console.warn('Unable to persist user to localStorage:', innerErr)
+    }
+  }
+}
+
 export const useAuth = () => {
   const context = useContext(AuthContext)
   if (!context) {
@@ -50,8 +78,8 @@ export const AuthProvider = ({ children }) => {
           const freshUser = userData.data?.user || userData.data?.data || userData.data || userData
           console.log('Got fresh user data from API:', freshUser)
           setUser(freshUser)
-          // Store the fresh user data
-          localStorage.setItem('user', JSON.stringify(freshUser))
+          // Store the fresh user data safely without exceeding localStorage quota
+          persistUserToStorage(freshUser)
         } catch (error) {
           console.error('Failed to get current user:', error)
           console.log('Error details:', error.message, error.response?.status)
@@ -100,7 +128,7 @@ export const AuthProvider = ({ children }) => {
       console.log('AuthContext login userData:', userData)
       localStorage.setItem('access_token', access_token)
       localStorage.setItem('refresh_token', refresh_token)
-      localStorage.setItem('user', JSON.stringify(userData))
+      persistUserToStorage(userData)
       setUser(userData)
       return userData
     } catch (err) {
@@ -153,7 +181,7 @@ export const AuthProvider = ({ children }) => {
       const userData = await authService.getCurrentUser()
       const freshUser = userData.data?.user || userData.data?.data || userData.data || userData
       setUser(freshUser)
-      localStorage.setItem('user', JSON.stringify(freshUser))
+      persistUserToStorage(freshUser)
       return freshUser
     } catch (error) {
       console.error('Failed to refresh user data:', error)
