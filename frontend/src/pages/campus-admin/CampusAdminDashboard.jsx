@@ -15,7 +15,8 @@ import {
   CheckCircle2,
   RefreshCw,
   ArrowUpRight,
-  Sparkles
+  Sparkles,
+  Activity
 } from 'lucide-react';
 import SkeletonLoader from '../../components/common/SkeletonLoader';
 

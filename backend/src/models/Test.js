@@ -24,4 +24,7 @@ const testSchema = new mongoose.Schema({
   created_at: { type: Date, default: Date.now }
 }, { collection: 'tests' });
 
+testSchema.index({ created_at: -1 });
+testSchema.index({ status: 1, created_at: -1 });
+
 module.exports = mongoose.model('Test', testSchema);

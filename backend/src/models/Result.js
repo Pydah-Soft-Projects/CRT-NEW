@@ -30,4 +30,6 @@ const resultSchema = new mongoose.Schema({
   submitted_at: { type: Date, default: Date.now }
 }, { collection: 'test_results' });
 
+resultSchema.index({ submitted_at: -1 });
+
 module.exports = mongoose.model('Result', resultSchema);

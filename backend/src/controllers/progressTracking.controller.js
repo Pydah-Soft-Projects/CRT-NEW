@@ -47,8 +47,47 @@ exports.getPracticeTestsByModule = async (req, res) => {
   try {
     const scope = getReportingScope(req);
 
-    // 1. Fetch tests from Test collection
-    const allTests = await Test.find({ status: { $ne: 'archived' } }).sort({ created_at: -1 }).lean().catch(() => []);
+    // Fetch only required metadata fields (avoid transferring heavy questions/answers arrays)
+    const [allTests, practiceResults] = await Promise.all([
+      Test.aggregate([
+        { $match: { status: { $ne: 'archived' } } },
+        { $sort: { created_at: -1 } },
+        {
+          $project: {
+            title: 1,
+            module_id: 1,
+            subcategory: 1,
+            test_type: 1,
+            duration: 1,
+            target_college_ids: 1,
+            target_course_ids: 1,
+            target_branch_ids: 1,
+            target_years: 1,
+            total_questions: {
+              $cond: [{ $isArray: '$questions' }, { $size: '$questions' }, 0]
+            }
+          }
+        }
+      ]).catch(() => []),
+      Result.aggregate([
+        { $sort: { submitted_at: -1 } },
+        { $limit: 1000 },
+        {
+          $project: {
+            test_id: 1,
+            test_name: 1,
+            subcategory: 1,
+            module_id: 1,
+            test_type: 1,
+            duration: 1,
+            total_questions: 1,
+            answers_count: {
+              $cond: [{ $isArray: '$answers' }, { $size: '$answers' }, 20]
+            }
+          }
+        }
+      ]).catch(() => [])
+    ]);
     
     // Filter tests by SDMS scope if scoped
     const visibleTests = allTests.filter(t => testIncludesSdmsScope(t, scope));
@@ -71,16 +110,16 @@ exports.getPracticeTestsByModule = async (req, res) => {
         test_id: testIdStr,
         test_name: test.title,
         subcategory: test.subcategory || 'Practice Test',
-        total_questions: Array.isArray(test.questions) ? test.questions.length : 0,
+        total_questions: typeof test.total_questions === 'number'
+          ? test.total_questions
+          : (Array.isArray(test.questions) ? test.questions.length : 0),
         module_id: modId,
         test_type: test.test_type || 'practice',
         duration: test.duration || 30
       });
     });
 
-    // 2. Also look at Result collection for student practice submissions
-    const practiceResults = await Result.find({}).sort({ submitted_at: -1 }).limit(1000).lean().catch(() => []);
-    
+    // Also include student practice submissions from Result collection
     for (const r of practiceResults) {
       const rawTitle = (r.test_name || '').trim();
       if (!rawTitle) continue;
@@ -97,7 +136,7 @@ exports.getPracticeTestsByModule = async (req, res) => {
         test_id: synthId,
         test_name: rawTitle,
         subcategory: r.subcategory ? r.subcategory.charAt(0).toUpperCase() + r.subcategory.slice(1) : 'Practice Test',
-        total_questions: r.total_questions || (Array.isArray(r.answers) ? r.answers.length : 20),
+        total_questions: r.total_questions || (typeof r.answers_count === 'number' ? r.answers_count : (Array.isArray(r.answers) ? r.answers.length : 20)),
         module_id: modId,
         test_type: r.test_type || 'practice',
         duration: r.duration || 30
