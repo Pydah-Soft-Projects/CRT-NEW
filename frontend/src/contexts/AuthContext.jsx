@@ -139,6 +139,7 @@ export const AuthProvider = ({ children }) => {
       console.log('AuthContext login userData:', userData)
       localStorage.setItem('access_token', access_token)
       localStorage.setItem('refresh_token', refresh_token)
+      localStorage.setItem('crt_login_method', 'direct')
       persistUserToStorage(userData)
       setUser(userData)
       return userData
@@ -160,6 +161,7 @@ export const AuthProvider = ({ children }) => {
       const refresh_token = response.data?.refresh_token || response.data?.data?.refresh_token
       localStorage.setItem('access_token', access_token)
       localStorage.setItem('refresh_token', refresh_token)
+      localStorage.setItem('crt_login_method', 'sso')
       persistUserToStorage(userData)
       setUser(userData)
       return userData
@@ -189,6 +191,7 @@ export const AuthProvider = ({ children }) => {
   }, [user])
 
   const logout = async () => {
+    const wasSsoLogin = localStorage.getItem('crt_login_method') === 'sso'
     try {
       console.log('Logout initiated')
       await authService.logout()
@@ -202,11 +205,17 @@ export const AuthProvider = ({ children }) => {
       localStorage.removeItem('refresh_token')
       localStorage.removeItem('user')
       localStorage.removeItem('pydah_authorized_portals')
+      localStorage.removeItem('crt_login_method')
       window.PydahSwitcher?.setSession({ token: null, user: null })
       window.dispatchEvent(new Event('pydah_session_updated'))
       setUser(null)
       setError(null)
       console.log('Logout completed')
+      if (wasSsoLogin) {
+        const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+        const crmUrl = import.meta.env.VITE_CRM_URL || (isLocal ? 'http://localhost:5173' : 'https://crm.pydah.edu.in')
+        window.location.href = crmUrl
+      }
     }
   }
 

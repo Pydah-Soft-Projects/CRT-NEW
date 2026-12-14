@@ -71,6 +71,7 @@ const SSOLogin = () => {
         // 1. Persist tokens to localStorage (same as normal login)
         localStorage.setItem('access_token',  access_token)
         localStorage.setItem('refresh_token', refresh_token)
+        localStorage.setItem('crt_login_method', 'sso')
         persistUserToStorage(loggedInUser)
 
         // 2. Update AuthContext React state immediately so ProtectedRoute
