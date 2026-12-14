@@ -174,8 +174,9 @@ export const AuthProvider = ({ children }) => {
   }
 
   useEffect(() => {
+    const isSsoSession = localStorage.getItem('crt_login_method') === 'sso'
     if (window.PydahSwitcher) {
-      if (user) {
+      if (user && isSsoSession) {
         const token = localStorage.getItem('access_token')
         window.PydahSwitcher.init({
           currentPortal: 'crt-portal',

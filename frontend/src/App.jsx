@@ -56,9 +56,13 @@ function AppContent() {
   const isPublicRoute = location.pathname === '/' || location.pathname === '/login' || location.pathname === '/sso-login'
 
   useEffect(() => {
+    const isSsoSession = localStorage.getItem('crt_login_method') === 'sso'
+    const shouldShowSwitcher = Boolean(user && isSsoSession && !isPublicRoute)
+    document.body.classList.toggle('crt-sso-active', shouldShowSwitcher)
+
     const switcherEl = document.querySelector('pydah-portal-switcher')
     if (switcherEl) {
-      switcherEl.style.display = (user && !isPublicRoute) ? 'block' : 'none'
+      switcherEl.style.display = shouldShowSwitcher ? 'block' : 'none'
     }
   }, [user, isPublicRoute])
   

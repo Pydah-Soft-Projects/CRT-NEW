@@ -4,6 +4,10 @@
 @tailwind components;
 @tailwind utilities;
 
+body:not(.crt-sso-active) pydah-portal-switcher {
+  display: none !important;
+}
+
 html {
   height: 100%;
   width: 100%;
