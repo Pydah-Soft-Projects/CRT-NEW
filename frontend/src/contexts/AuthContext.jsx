@@ -46,6 +46,17 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     const initializeAuth = async () => {
+      const urlParams = new URLSearchParams(window.location.search)
+      const incomingSsoToken = urlParams.get('token')
+      if (incomingSsoToken) {
+        localStorage.removeItem('access_token')
+        localStorage.removeItem('refresh_token')
+        localStorage.removeItem('user')
+        setUser(null)
+        setLoading(false)
+        return
+      }
+
       const token = localStorage.getItem('access_token')
       const storedUser = localStorage.getItem('user')
       console.log('AuthContext useEffect token:', token)
@@ -139,6 +150,44 @@ export const AuthProvider = ({ children }) => {
     }
   }
 
+  const ssoLogin = async (token) => {
+    try {
+      setLoading(true)
+      setError(null)
+      const response = await authService.ssoLogin(token)
+      const userData = response.data?.user || response.data?.data?.user || response.data?.data || response.data
+      const access_token = response.data?.access_token || response.data?.data?.access_token
+      const refresh_token = response.data?.refresh_token || response.data?.data?.refresh_token
+      localStorage.setItem('access_token', access_token)
+      localStorage.setItem('refresh_token', refresh_token)
+      persistUserToStorage(userData)
+      setUser(userData)
+      return userData
+    } catch (err) {
+      setError(err.response?.data?.message || 'SSO login failed')
+      throw err
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (window.PydahSwitcher) {
+      if (user) {
+        const token = localStorage.getItem('access_token')
+        window.PydahSwitcher.init({
+          currentPortal: 'crt-portal',
+          token,
+          user,
+          position: 'bottom-right'
+        })
+      } else {
+        window.PydahSwitcher.setSession({ token: null, user: null })
+      }
+    }
+    window.dispatchEvent(new Event('pydah_session_updated'))
+  }, [user])
+
   const logout = async () => {
     try {
       console.log('Logout initiated')
@@ -152,6 +201,9 @@ export const AuthProvider = ({ children }) => {
       localStorage.removeItem('access_token')
       localStorage.removeItem('refresh_token')
       localStorage.removeItem('user')
+      localStorage.removeItem('pydah_authorized_portals')
+      window.PydahSwitcher?.setSession({ token: null, user: null })
+      window.dispatchEvent(new Event('pydah_session_updated'))
       setUser(null)
       setError(null)
       console.log('Logout completed')
@@ -195,6 +247,7 @@ export const AuthProvider = ({ children }) => {
     loading,
     error,
     login,
+    ssoLogin,
     logout,
     refreshToken,
     refreshUser,

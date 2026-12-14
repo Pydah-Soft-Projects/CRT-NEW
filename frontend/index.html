@@ -56,5 +56,22 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
+
+    <!-- Pydah Universal Portal Switcher CDN -->
+    <script>
+      (function() {
+        var isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+        var script = document.createElement('script');
+        script.src = isLocal
+          ? 'http://localhost:5173/portal-switcher.js'
+          : 'https://crm.pydah.edu.in/portal-switcher.js';
+        script.setAttribute('data-current-portal', 'crt-portal');
+        if (isLocal) {
+          script.setAttribute('data-api-base-url', 'http://localhost:8000');
+        }
+        script.async = true;
+        document.body.appendChild(script);
+      })();
+    </script>
   </body>
 </html> 

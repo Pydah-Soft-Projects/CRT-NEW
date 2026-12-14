@@ -1,7 +1,7 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
-import { AuthProvider } from './contexts/AuthContext'
+import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { DashboardProvider } from './contexts/DashboardContext'
 import { NotificationProvider } from './contexts/NotificationContext'
 import { FeatureProvider } from './contexts/FeatureContext'
@@ -52,7 +52,15 @@ const StudentSidebar = lazy(() => import('./pages/student/StudentSidebar'))
 
 function AppContent() {
   const location = useLocation()
-  const isPublicRoute = location.pathname === '/' || location.pathname === '/login'
+  const { user } = useAuth()
+  const isPublicRoute = location.pathname === '/' || location.pathname === '/login' || location.pathname === '/sso-login'
+
+  useEffect(() => {
+    const switcherEl = document.querySelector('pydah-portal-switcher')
+    if (switcherEl) {
+      switcherEl.style.display = (user && !isPublicRoute) ? 'block' : 'none'
+    }
+  }, [user, isPublicRoute])
   
   return (
     <div className={isPublicRoute ? "min-h-screen w-full max-w-full bg-gray-50 overflow-y-auto overflow-x-hidden" : "h-screen w-full max-w-full bg-gray-50 overflow-hidden"}>

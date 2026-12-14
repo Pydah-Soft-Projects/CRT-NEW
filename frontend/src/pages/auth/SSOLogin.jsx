@@ -50,10 +50,10 @@ const SSOLogin = () => {
 
     const exchange = async () => {
       try {
-        setStatus('Authenticating with SDMS credentials…')
+        setStatus('Authenticating via CRM / SDMS credentials…')
 
         const response = await axios.post(
-          `${API_BASE}/auth/sso-exchange`,
+          `${API_BASE}/auth/sso-login`,
           { token },
           { headers: { 'Content-Type': 'application/json' } }
         )
@@ -61,26 +61,32 @@ const SSOLogin = () => {
         const { data: body } = response
 
         if (!body.success) {
-          throw new Error(body.message || 'SSO exchange failed')
+          throw new Error(body.message || 'SSO login failed')
         }
 
-        const { access_token, refresh_token, user } = body.data
+        const access_token = body.access_token || body.data?.access_token
+        const refresh_token = body.refresh_token || body.data?.refresh_token
+        const loggedInUser = body.user || body.data?.user
 
         // 1. Persist tokens to localStorage (same as normal login)
         localStorage.setItem('access_token',  access_token)
         localStorage.setItem('refresh_token', refresh_token)
-        persistUserToStorage(user)
+        persistUserToStorage(loggedInUser)
 
         // 2. Update AuthContext React state immediately so ProtectedRoute
         //    sees isAuthenticated=true before navigate() fires.
-        //    Without this, ProtectedRoute bounces back to /login because
-        //    the React state is still null even though localStorage is set.
-        setUser(user)
+        setUser(loggedInUser)
 
         setStatus('Login successful! Redirecting to dashboard…')
 
-        // Navigate — ProtectedRoute will now pass because user state is set
-        navigate('/student', { replace: true })
+        const roleRoutes = {
+          superadmin: '/superadmin',
+          campus_admin: '/campus-admin',
+          course_admin: '/course-admin',
+          student: '/student',
+        }
+        const targetRoute = roleRoutes[loggedInUser?.role] || (loggedInUser?.role !== 'student' ? '/superadmin' : '/student')
+        navigate(targetRoute, { replace: true })
 
       } catch (err) {
         const msg =

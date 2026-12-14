@@ -1,4 +1,6 @@
 const jwt = require('jsonwebtoken');
+const axios = require('axios');
+const mongoose = require('mongoose');
 const env = require('../config/env');
 const User = require('../models/User');
 const Role = require('../models/Role');
@@ -14,6 +16,87 @@ const ALL_PAGES = [
   'progress_tracking',
   'user_management'
 ];
+
+const resolveUserPermissions = (user) => {
+  let permissions = {};
+  if (user.role_id && user.role_id.permissions) {
+    permissions = { ...user.role_id.permissions };
+  }
+  if (user.permissions && typeof user.permissions === 'object') {
+    permissions = { ...permissions, ...user.permissions };
+  }
+  if (user.role === 'superadmin') {
+    ALL_PAGES.forEach(page => {
+      permissions[page] = { read: true, write: true };
+    });
+  }
+  return permissions;
+};
+
+const createStaffLoginResponse = (user, res) => {
+  const permissions = resolveUserPermissions(user);
+  const tokenPayload = {
+    id: user._id,
+    username: user.username,
+    emp_no: user.emp_no,
+    role: user.role,
+    role_name: user.role_id?.name || user.role,
+    permissions,
+    campus_id: user.campus_id,
+    sdms_college_id: user.sdms_college_id,
+    sdms_course_id: user.sdms_course_id,
+    sdms_branch_id: user.sdms_branch_id,
+    sdms_year: user.sdms_year,
+    sdms_college_ids: user.sdms_college_ids || [],
+    sdms_course_ids: user.sdms_course_ids || [],
+    sdms_branch_ids: user.sdms_branch_ids || [],
+    sdms_years: user.sdms_years || [],
+    course_id: user.course_id,
+    batch_id: user.batch_id
+  };
+
+  const accessToken = jwt.sign(tokenPayload, env.JWT_SECRET_KEY, { expiresIn: env.JWT_EXPIRES_IN });
+  const refreshToken = jwt.sign(
+    { id: user._id, username: user.username },
+    env.JWT_REFRESH_SECRET_KEY,
+    { expiresIn: env.JWT_REFRESH_EXPIRES_IN }
+  );
+
+  return res.json({
+    success: true,
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    data: {
+      access_token: accessToken,
+      refresh_token: refreshToken
+    },
+    user: {
+      id: user._id,
+      username: user.username,
+      emp_no: user.emp_no,
+      name: user.name || user.username,
+      email: user.email,
+      role: user.role,
+      role_name: user.role_id?.name || user.role,
+      permissions,
+      databaseSource: 'crt',
+      department_name: user.department_name,
+      designation_name: user.designation_name,
+      phone_number: user.phone_number,
+      campus_id: user.campus_id,
+      sdms_college_id: user.sdms_college_id,
+      sdms_course_id: user.sdms_course_id,
+      sdms_branch_id: user.sdms_branch_id,
+      sdms_year: user.sdms_year,
+      sdms_college_ids: user.sdms_college_ids || [],
+      sdms_course_ids: user.sdms_course_ids || [],
+      sdms_branch_ids: user.sdms_branch_ids || [],
+      sdms_years: user.sdms_years || [],
+      course_id: user.course_id,
+      batch_id: user.batch_id
+    }
+  });
+};
 
 const createStudentLoginResponse = (student, res) => {
   const permissions = {};
@@ -122,83 +205,129 @@ exports.login = async (req, res) => {
       return res.status(401).json({ success: false, message: 'Invalid employee number / username or password' });
     }
 
-    // 4. Resolve effective permissions
-    let permissions = {};
-
-    if (user.role_id && user.role_id.permissions) {
-      permissions = { ...user.role_id.permissions };
-    }
-
-    if (user.permissions && typeof user.permissions === 'object') {
-      permissions = { ...permissions, ...user.permissions };
-    }
-
-    // Super Admin gets unrestricted read & write for all portal pages
-    if (user.role === 'superadmin') {
-      ALL_PAGES.forEach(page => {
-        permissions[page] = { read: true, write: true };
-      });
-    }
-
-    const tokenPayload = {
-      id: user._id,
-      username: user.username,
-      emp_no: user.emp_no,
-      role: user.role,
-      role_name: user.role_id?.name || user.role,
-      permissions: permissions,
-      campus_id: user.campus_id,
-      sdms_college_id: user.sdms_college_id,
-      sdms_course_id: user.sdms_course_id,
-      sdms_branch_id: user.sdms_branch_id,
-      sdms_year: user.sdms_year,
-      sdms_college_ids: user.sdms_college_ids || [],
-      sdms_course_ids: user.sdms_course_ids || [],
-      sdms_branch_ids: user.sdms_branch_ids || [],
-      sdms_years: user.sdms_years || [],
-      course_id: user.course_id,
-      batch_id: user.batch_id
-    };
-
-    const accessToken = jwt.sign(tokenPayload, env.JWT_SECRET_KEY, { expiresIn: env.JWT_EXPIRES_IN });
-    const refreshToken = jwt.sign({ id: user._id, username: user.username }, env.JWT_REFRESH_SECRET_KEY, { expiresIn: env.JWT_REFRESH_EXPIRES_IN });
-
-    return res.json({
-      success: true,
-      access_token: accessToken,
-      refresh_token: refreshToken,
-      data: {
-        access_token: accessToken,
-        refresh_token: refreshToken
-      },
-      user: {
-        id: user._id,
-        username: user.username,
-        emp_no: user.emp_no,
-        name: user.name || user.username,
-        email: user.email,
-        role: user.role,
-        role_name: user.role_id?.name || user.role,
-        permissions: permissions,
-        department_name: user.department_name,
-        designation_name: user.designation_name,
-        phone_number: user.phone_number,
-        campus_id: user.campus_id,
-        sdms_college_id: user.sdms_college_id,
-        sdms_course_id: user.sdms_course_id,
-        sdms_branch_id: user.sdms_branch_id,
-        sdms_year: user.sdms_year,
-        sdms_college_ids: user.sdms_college_ids || [],
-        sdms_course_ids: user.sdms_course_ids || [],
-        sdms_branch_ids: user.sdms_branch_ids || [],
-        sdms_years: user.sdms_years || [],
-        course_id: user.course_id,
-        batch_id: user.batch_id
-      }
-    });
+    // 4. Resolve effective permissions & issue tokens
+    return createStaffLoginResponse(user, res);
   } catch (error) {
     console.error('Login Error:', error);
     return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.ssoLogin = async (req, res) => {
+  try {
+    const encryptedToken = req.body.token || req.body.encryptedToken;
+    if (!encryptedToken) {
+      return res.status(400).json({ success: false, message: 'SSO token is required' });
+    }
+
+    const crmBaseUrl = (env.CRM_AUTH_URL || 'https://crm.pydah.edu.in').replace(/\/+$/, '');
+    const verifyUrl = crmBaseUrl.endsWith('/api')
+      ? `${crmBaseUrl}/auth/verify-token`
+      : `${crmBaseUrl}/api/auth/verify-token`;
+
+    let verifyRes;
+    try {
+      verifyRes = await axios.post(
+        verifyUrl,
+        { encryptedToken },
+        {
+          headers: { 'Content-Type': 'application/json' },
+          timeout: 10000
+        }
+      );
+    } catch (verifyErr) {
+      const status = verifyErr.response?.status || 401;
+      const msg = verifyErr.response?.data?.message || 'Failed to verify SSO token with CRM';
+      return res.status(status).json({ success: false, message: msg });
+    }
+
+    const body = verifyRes.data;
+    if (!body?.success || !body?.valid || !body?.data) {
+      return res.status(401).json({ success: false, message: body?.message || 'Invalid or expired SSO token' });
+    }
+
+    const verified = body.data;
+
+    // 1. Student SSO login (from SDMS / CRM)
+    if (
+      verified.role === 'student' ||
+      verified.auth_source === 'sdms' ||
+      verified.databaseSource === 'student_credentials'
+    ) {
+      const studentId = Number(verified.sdms_student_id || verified.userId);
+      if (Number.isSafeInteger(studentId) && studentId > 0) {
+        const student = await sdmsService.getStudentIdentityById(studentId);
+        if (student) {
+          return createStudentLoginResponse(student, res);
+        }
+      }
+      return res.status(404).json({ success: false, message: 'Student account not found in SDMS' });
+    }
+
+    // 2. Staff / Admin SSO login: resolve User in CRT MongoDB
+    const orConds = [];
+    if (verified.userId && mongoose.Types.ObjectId.isValid(String(verified.userId))) {
+      orConds.push({ _id: new mongoose.Types.ObjectId(String(verified.userId)) });
+    }
+    const empNo = verified.emp_no || verified.empNo || verified.employeeId;
+    if (empNo) {
+      orConds.push({ emp_no: String(empNo).trim() });
+      orConds.push({ username: String(empNo).trim() });
+    }
+    if (verified.email) {
+      orConds.push({ email: String(verified.email).trim().toLowerCase() });
+      orConds.push({ email: String(verified.email).trim() });
+    }
+    if (verified.username) {
+      orConds.push({ username: String(verified.username).trim() });
+    }
+
+    let user = null;
+    if (orConds.length > 0) {
+      user = await User.findOne({ $or: orConds }).populate('role_id');
+    }
+
+    if (user) {
+      if (user.status === 'inactive') {
+        return res.status(403).json({
+          success: false,
+          message: 'Your account has been deactivated. Please contact an administrator.'
+        });
+      }
+      return createStaffLoginResponse(user, res);
+    }
+
+    // 3. Super Admin bootstrap when authenticated as HRMS Superadmin via CRM
+    const isSuperAdmin =
+      verified.isSuperAdmin === true ||
+      verified.role === 'superadmin' ||
+      verified.role === 'super_admin';
+
+    if (isSuperAdmin) {
+      const virtualSuperAdmin = {
+        _id: verified.userId || 'hrms-superadmin',
+        username: verified.username || verified.email || 'superadmin',
+        emp_no: empNo || null,
+        name: verified.name || 'Super Admin',
+        email: verified.email || null,
+        role: 'superadmin',
+        role_id: { name: 'superadmin' },
+        permissions: {},
+        sdms_college_ids: [],
+        sdms_course_ids: [],
+        sdms_branch_ids: [],
+        sdms_years: []
+      };
+      return createStaffLoginResponse(virtualSuperAdmin, res);
+    }
+
+    return res.status(403).json({
+      success: false,
+      message: 'Your account does not have an active role in CRT Portal. Please contact Super Admin.'
+    });
+  } catch (error) {
+    console.error('SSO Login Error:', error);
+    return res.status(500).json({ success: false, message: error.message || 'SSO login failed' });
   }
 };
 
@@ -241,6 +370,28 @@ exports.refreshToken = async (req, res) => {
         section: student.section
       }, env.JWT_SECRET_KEY, { expiresIn: env.JWT_EXPIRES_IN });
       return res.json({ success: true, data: { access_token: accessToken }, access_token: accessToken });
+    }
+    if (!mongoose.Types.ObjectId.isValid(String(decoded.id))) {
+      if (decoded.role === 'superadmin') {
+        const permissions = resolveUserPermissions({ role: 'superadmin' });
+        const newAccessToken = jwt.sign(
+          {
+            id: decoded.id,
+            username: decoded.username || 'superadmin',
+            role: 'superadmin',
+            role_name: 'superadmin',
+            permissions
+          },
+          env.JWT_SECRET_KEY,
+          { expiresIn: env.JWT_EXPIRES_IN }
+        );
+        return res.json({
+          success: true,
+          data: { access_token: newAccessToken },
+          access_token: newAccessToken
+        });
+      }
+      return res.status(401).json({ success: false, message: 'Invalid refresh token' });
     }
     const user = await User.findById(decoded.id).populate('role_id');
 
@@ -321,7 +472,40 @@ exports.getMe = async (req, res) => {
       };
       return res.json({ success: true, user, data: user });
     }
+    if (!mongoose.Types.ObjectId.isValid(String(req.user.id))) {
+      if (req.user.role === 'superadmin') {
+        const permissions = resolveUserPermissions({ role: 'superadmin' });
+        const superAdminUser = {
+          id: req.user.id,
+          _id: req.user.id,
+          username: req.user.username || 'superadmin',
+          emp_no: req.user.emp_no || null,
+          name: req.user.name || 'Super Admin',
+          role: 'superadmin',
+          role_name: 'superadmin',
+          databaseSource: 'hrms',
+          permissions
+        };
+        return res.json({ success: true, user: superAdminUser, data: superAdminUser });
+      }
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
     const user = await User.findById(req.user.id).populate('role_id').lean();
+    if (!user && req.user.role === 'superadmin') {
+      const permissions = resolveUserPermissions({ role: 'superadmin' });
+      const superAdminUser = {
+        id: req.user.id,
+        _id: req.user.id,
+        username: req.user.username || 'superadmin',
+        emp_no: req.user.emp_no || null,
+        name: req.user.name || 'Super Admin',
+        role: 'superadmin',
+        role_name: 'superadmin',
+        databaseSource: 'hrms',
+        permissions
+      };
+      return res.json({ success: true, user: superAdminUser, data: superAdminUser });
+    }
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
@@ -343,10 +527,12 @@ exports.getMe = async (req, res) => {
       success: true,
       user: {
         ...user,
+        databaseSource: 'crt',
         permissions
       },
       data: {
         ...user,
+        databaseSource: 'crt',
         permissions
       }
     });

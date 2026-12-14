@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { motion } from 'framer-motion'
@@ -8,13 +8,52 @@ import { Eye, EyeOff, Lock, User, Loader2, Sparkles } from 'lucide-react'
 
 const Login = () => {
   const [isLoading, setIsLoading] = useState(false)
+  const [isSsoVerifying, setIsSsoVerifying] = useState(false)
   const [loginStage, setLoginStage] = useState('authenticating') // 'authenticating' | 'launching'
-  const { login } = useAuth()
+  const { login, ssoLogin } = useAuth()
   const { success, error: showError } = useNotification()
   const navigate = useNavigate()
   const location = useLocation()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [showPassword, setShowPassword] = useState(false)
+  const ssoAttempted = useRef(false)
+
+  const getRoleRedirectPath = (loggedInUser) => {
+    const redirectParam = searchParams.get('redirect')
+    if (redirectParam) return redirectParam
+    const roleRoutes = {
+      superadmin: '/superadmin',
+      campus_admin: '/campus-admin',
+      course_admin: '/course-admin',
+      student: '/student',
+    }
+    return location.state?.from?.pathname || roleRoutes[loggedInUser.role] || (loggedInUser.role !== 'student' ? '/superadmin' : '/student')
+  }
+
+  useEffect(() => {
+    const ssoToken = searchParams.get('token')
+    if (!ssoToken || ssoAttempted.current) return
+    ssoAttempted.current = true
+    setIsSsoVerifying(true)
+
+    const verifySso = async () => {
+      try {
+        const loggedInUser = await ssoLogin(ssoToken)
+        if (loggedInUser) {
+          success('SSO Login successful!')
+          navigate(getRoleRedirectPath(loggedInUser), { replace: true })
+        }
+      } catch (err) {
+        showError(err.response?.data?.message || err.message || 'SSO login failed. Please sign in manually.')
+        setIsSsoVerifying(false)
+        const nextParams = new URLSearchParams(searchParams)
+        nextParams.delete('token')
+        setSearchParams(nextParams, { replace: true })
+      }
+    }
+
+    verifySso()
+  }, [searchParams])
 
   const {
     register,
@@ -31,29 +70,16 @@ const Login = () => {
       if (user) {
         setLoginStage('launching')
         success('Login successful!')
-        // Check for redirect query param
-        const redirectParam = searchParams.get('redirect')
-        if (redirectParam) {
-          navigate(redirectParam, { replace: true })
-          return
-        }
-        // Redirect based on user role
-        const roleRoutes = {
-          superadmin: '/superadmin',
-          campus_admin: '/campus-admin',
-          course_admin: '/course-admin',
-          student: '/student',
-        }
-        console.log('User role:', user.role)
-        console.log('Available routes:', roleRoutes)
-        const redirectPath = location.state?.from?.pathname || roleRoutes[user.role] || (user.role !== 'student' ? '/superadmin' : '/student')
-        console.log('Redirecting to:', redirectPath)
-        navigate(redirectPath, { replace: true })
+        navigate(getRoleRedirectPath(user), { replace: true })
       }
     } catch (err) {
       showError(err.response?.data?.message || err.message || 'Login failed. Please try again.')
       setIsLoading(false)
     }
+  }
+
+  if (isSsoVerifying) {
+    return <pydah-sso-loader />
   }
 
   return (

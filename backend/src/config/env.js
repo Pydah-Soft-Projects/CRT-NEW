@@ -26,5 +26,6 @@ module.exports = {
   DB_NAME: process.env.DB_NAME || 'student_database',
   DB_SSL: process.env.DB_SSL === 'true',
   USE_RDS_ORG_DATA: process.env.USE_RDS_ORG_DATA === 'true',
-  MYSQL_RDS_READ_ONLY: process.env.MYSQL_RDS_READ_ONLY === 'true'
+  MYSQL_RDS_READ_ONLY: process.env.MYSQL_RDS_READ_ONLY === 'true',
+  CRM_AUTH_URL: process.env.CRM_AUTH_URL || 'https://crm.pydah.edu.in'
 };

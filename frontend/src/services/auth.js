@@ -5,6 +5,10 @@ export const authService = {
     return api.post('/auth/login', { username, password })
   },
 
+  ssoLogin: async (token) => {
+    return api.post('/auth/sso-login', { token })
+  },
+
   logout: async () => {
     return api.post('/auth/logout')
   },
