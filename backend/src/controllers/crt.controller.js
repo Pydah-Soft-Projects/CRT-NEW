@@ -950,92 +950,115 @@ exports.createQuestion = async (req, res) => {
   }
 };
 
-/**
- * POST /crt/questions/bulk
- * Bulk upload questions parsed from CSV / Excel supporting System Types
- */
-exports.bulkUploadQuestions = async (req, res) => {
-  try {
-    const {
-      module_id,
-      main_module_id,
-      topic_id,
-      subcategory,
-      level_id,
-      level_name,
-      college_id,
-      college_name,
-      college_ids,
-      campus_id,
-      is_global,
-      questions
-    } = req.body;
+const normalizeTextKey = (value) =>
+  String(value || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
 
-    if (!questions || !Array.isArray(questions) || questions.length === 0) {
-      return res.status(400).json({ success: false, message: 'Questions array is required' });
+const resolveScopeKey = (doc) => {
+  const isGlobalFlag = doc?.is_global === true || doc?.is_global === 'true';
+  const rawIds = Array.isArray(doc?.college_ids) && doc.college_ids.length > 0
+    ? doc.college_ids
+    : (doc?.college_id !== undefined && doc?.college_id !== null && doc?.college_id !== '' && doc?.college_id !== 'all' && doc?.college_id !== 'global'
+      ? [doc.college_id]
+      : []);
+  const colIds = [...new Set(rawIds.map(Number).filter(n => !isNaN(n) && n > 0))].sort((a, b) => a - b);
+
+  if (colIds.length === 0) {
+    return 'global';
+  }
+  return isGlobalFlag ? `global:${colIds.join(',')}` : colIds.join(',');
+};
+
+const buildQuestionDedupKey = (doc) => {
+  const normText = normalizeTextKey(doc?.text || doc?.question);
+  const normAudio = normalizeTextKey(doc?.audio_script);
+  const normRef = normalizeTextKey(doc?.reference_text);
+  const lvl = parseInt(doc?.level_id, 10) || 1;
+  const scopeKey = resolveScopeKey(doc);
+  return `${normText}::${normAudio}::${normRef}::lvl:${lvl}::scope:${scopeKey}`;
+};
+
+const prepareBulkQuestionDocs = (body = {}) => {
+  const {
+    module_id,
+    main_module_id,
+    topic_id,
+    subcategory,
+    level_id,
+    level_name,
+    college_id,
+    college_name,
+    college_ids,
+    campus_id,
+    is_global,
+    questions
+  } = body;
+
+  const docsToInsert = [];
+
+  (Array.isArray(questions) ? questions : []).forEach((q, idx) => {
+    const qText = q.text || q.question;
+    if (!qText || !String(qText).trim()) return;
+
+    const opts = Array.isArray(q.options)
+      ? q.options.map(o => String(o).trim()).filter(Boolean)
+      : [q.option_a, q.option_b, q.option_c, q.option_d].map(o => (o !== undefined && o !== null) ? String(o).trim() : '').filter(Boolean);
+
+    const qType = q.question_type || q.type || 'mcq';
+    let convType = q.conversion_type;
+    if (!convType || convType === 'none') {
+      if (qType === 'text_to_audio' || q.audio_script || qType === 'listening') {
+        convType = 'text_to_audio';
+      } else if (qType === 'audio_to_text' || q.reference_text || qType === 'speaking') {
+        convType = 'audio_to_text';
+      } else if (qType === 'both' || qType === 'audio_interactive') {
+        convType = 'both';
+      } else {
+        convType = 'none';
+      }
     }
 
-    const docsToInsert = [];
+    const refText = q.reference_text || (convType === 'audio_to_text' || convType === 'both' ? String(qText).trim() : '');
+    const script = q.audio_script || (convType === 'text_to_audio' || convType === 'both' ? String(qText).trim() : '');
+    const ans = q.correct_answer || q.answer || refText || (opts.length > 0 ? opts[0] : '');
 
-    questions.forEach((q) => {
-      const qText = q.text || q.question;
-      if (!qText || !String(qText).trim()) return;
+    // Resolve College Scope per question or batch fallback
+    let rowCollegeId = null;
+    let rowCollegeIds = [];
+    let rowCollegeName = '';
+    let rowIsGlobal = true;
 
-      const opts = Array.isArray(q.options)
-        ? q.options.map(o => String(o).trim()).filter(Boolean)
-        : [q.option_a, q.option_b, q.option_c, q.option_d].map(o => (o !== undefined && o !== null) ? String(o).trim() : '').filter(Boolean);
+    const rawCandidateIds = (Array.isArray(q.college_ids) && q.college_ids.length > 0)
+      ? q.college_ids
+      : (Array.isArray(college_ids) && college_ids.length > 0
+        ? college_ids
+        : (q.college_id && q.college_id !== 'all' && q.college_id !== 'global'
+          ? [q.college_id]
+          : (college_id && college_id !== 'all' && college_id !== 'global' ? [college_id] : [])));
 
-      const qType = q.question_type || q.type || 'mcq';
-      let convType = q.conversion_type;
-      if (!convType || convType === 'none') {
-        if (qType === 'text_to_audio' || q.audio_script || qType === 'listening') {
-          convType = 'text_to_audio';
-        } else if (qType === 'audio_to_text' || q.reference_text || qType === 'speaking') {
-          convType = 'audio_to_text';
-        } else if (qType === 'both' || qType === 'audio_interactive') {
-          convType = 'both';
-        } else {
-          convType = 'none';
-        }
-      }
+    const parsedColIds = (Array.isArray(rawCandidateIds) ? rawCandidateIds : String(rawCandidateIds).split(','))
+      .map(v => Number(String(v).trim()))
+      .filter(n => !isNaN(n) && n > 0);
 
-      const refText = q.reference_text || (convType === 'audio_to_text' || convType === 'both' ? String(qText).trim() : '');
-      const script = q.audio_script || (convType === 'text_to_audio' || convType === 'both' ? String(qText).trim() : '');
-      const ans = q.correct_answer || q.answer || refText || (opts.length > 0 ? opts[0] : '');
+    if (parsedColIds.length > 0) {
+      rowCollegeIds = parsedColIds;
+      rowCollegeId = parsedColIds[0];
+      rowCollegeName = q.college_name || college_name || '';
+      rowIsGlobal = q.is_global !== undefined
+        ? Boolean(q.is_global === true || q.is_global === 'true')
+        : (is_global !== undefined ? Boolean(is_global === true || is_global === 'true') : false);
+    } else {
+      rowCollegeId = null;
+      rowCollegeIds = [];
+      rowCollegeName = 'All Colleges';
+      rowIsGlobal = true;
+    }
 
-      // Resolve College Scope per question or batch fallback
-      let rowCollegeId = null;
-      let rowCollegeIds = [];
-      let rowCollegeName = '';
-      let rowIsGlobal = true;
-
-      const rawCandidateIds = (Array.isArray(q.college_ids) && q.college_ids.length > 0)
-        ? q.college_ids
-        : (Array.isArray(college_ids) && college_ids.length > 0
-          ? college_ids
-          : (q.college_id && q.college_id !== 'all' && q.college_id !== 'global'
-            ? [q.college_id]
-            : (college_id && college_id !== 'all' && college_id !== 'global' ? [college_id] : [])));
-
-      const parsedColIds = (Array.isArray(rawCandidateIds) ? rawCandidateIds : String(rawCandidateIds).split(','))
-        .map(v => Number(String(v).trim()))
-        .filter(n => !isNaN(n) && n > 0);
-
-      if (parsedColIds.length > 0) {
-        rowCollegeIds = parsedColIds;
-        rowCollegeId = parsedColIds[0];
-        rowCollegeName = q.college_name || college_name || '';
-        rowIsGlobal = q.is_global !== undefined
-          ? Boolean(q.is_global === true || q.is_global === 'true')
-          : (is_global !== undefined ? Boolean(is_global === true || is_global === 'true') : false);
-      } else {
-        rowCollegeId = null;
-        rowCollegeIds = [];
-        rowCollegeName = 'All Colleges';
-        rowIsGlobal = true;
-      }
-
-      docsToInsert.push({
+    docsToInsert.push({
+      _rowIdx: q.idx ?? idx + 1,
+      doc: {
         text: String(qText).trim(),
         module_id: module_id || q.module_id || 'crt',
         main_module_id: main_module_id || q.main_module_id || null,
@@ -1059,22 +1082,170 @@ exports.bulkUploadQuestions = async (req, res) => {
         code_stub: q.code_stub || '',
         expected_output: q.expected_output || '',
         explanation: q.explanation ? String(q.explanation).trim() : ''
-      });
+      }
     });
+  });
 
-    if (docsToInsert.length === 0) {
+  return docsToInsert;
+};
+
+const findExistingTopicQuestionKeys = async ({ module_id, main_module_id, topic_id, subcategory }) => {
+  const andConditions = [];
+
+  if (module_id || main_module_id) {
+    const modOr = [];
+    if (module_id) {
+      modOr.push({ module_id: String(module_id) }, { subcategory: String(module_id) });
+    }
+    if (main_module_id && /^[0-9a-fA-F]{24}$/.test(String(main_module_id))) {
+      modOr.push({ main_module_id });
+    }
+    if (modOr.length > 0) andConditions.push({ $or: modOr });
+  }
+
+  if (topic_id || subcategory) {
+    const topicOr = [];
+    if (topic_id) {
+      topicOr.push({ topic_id: String(topic_id) }, { subcategory: String(topic_id) });
+    }
+    if (subcategory) {
+      topicOr.push({ subcategory: String(subcategory) }, { topic_id: String(subcategory) });
+    }
+    if (topicOr.length > 0) andConditions.push({ $or: topicOr });
+  }
+
+  const filter = andConditions.length > 1 ? { $and: andConditions } : (andConditions[0] || {});
+  const existing = await Question.find(filter)
+    .select('text audio_script reference_text level_id is_global college_id college_ids')
+    .lean();
+
+  const keys = new Set();
+  existing.forEach((q) => keys.add(buildQuestionDedupKey(q)));
+  return keys;
+};
+
+const classifyBulkDuplicates = async (preparedDocs, body = {}) => {
+  const existingKeys = await findExistingTopicQuestionKeys({
+    module_id: body.module_id,
+    main_module_id: body.main_module_id,
+    topic_id: body.topic_id,
+    subcategory: body.subcategory
+  });
+
+  const batchKeys = new Set();
+  const uniqueDocs = [];
+  const duplicates = [];
+  const rowStatuses = [];
+
+  preparedDocs.forEach(({ _rowIdx, doc }) => {
+    const key = buildQuestionDedupKey(doc);
+    let duplicateReason = null;
+
+    if (existingKeys.has(key)) {
+      duplicateReason = 'already_exists';
+    } else if (batchKeys.has(key)) {
+      duplicateReason = 'duplicate_in_file';
+    }
+
+    if (duplicateReason) {
+      duplicates.push({
+        idx: _rowIdx,
+        text: doc.text,
+        reason: duplicateReason
+      });
+      rowStatuses.push({
+        idx: _rowIdx,
+        is_duplicate: true,
+        duplicate_reason: duplicateReason
+      });
+    } else {
+      batchKeys.add(key);
+      uniqueDocs.push(doc);
+      rowStatuses.push({
+        idx: _rowIdx,
+        is_duplicate: false,
+        duplicate_reason: null
+      });
+    }
+  });
+
+  return { uniqueDocs, duplicates, rowStatuses };
+};
+
+/**
+ * POST /crt/questions/check-duplicates
+ * Pre-validates parsed CSV/Excel rows against existing questions in the selected topic
+ */
+exports.checkBulkQuestionDuplicates = async (req, res) => {
+  try {
+    const { questions } = req.body || {};
+    if (!questions || !Array.isArray(questions) || questions.length === 0) {
+      return res.status(400).json({ success: false, message: 'Questions array is required' });
+    }
+
+    const preparedDocs = prepareBulkQuestionDocs(req.body);
+    const { uniqueDocs, duplicates, rowStatuses } = await classifyBulkDuplicates(preparedDocs, req.body);
+
+    return res.json({
+      success: true,
+      data: {
+        total: preparedDocs.length,
+        new_count: uniqueDocs.length,
+        duplicate_count: duplicates.length,
+        results: rowStatuses
+      }
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * POST /crt/questions/bulk
+ * Bulk upload questions parsed from CSV / Excel supporting System Types
+ */
+exports.bulkUploadQuestions = async (req, res) => {
+  try {
+    const { questions } = req.body;
+
+    if (!questions || !Array.isArray(questions) || questions.length === 0) {
+      return res.status(400).json({ success: false, message: 'Questions array is required' });
+    }
+
+    const preparedDocs = prepareBulkQuestionDocs(req.body);
+
+    if (preparedDocs.length === 0) {
       return res.status(400).json({
         success: false,
         message: 'No valid questions found in payload'
       });
     }
 
-    const inserted = await Question.insertMany(docsToInsert);
+    const { uniqueDocs, duplicates } = await classifyBulkDuplicates(preparedDocs, req.body);
+
+    if (uniqueDocs.length === 0) {
+      return res.status(409).json({
+        success: false,
+        message: `All ${duplicates.length} question${duplicates.length === 1 ? '' : 's'} already exist in this topic. Duplicate upload blocked.`,
+        count: 0,
+        duplicate_count: duplicates.length,
+        skipped_count: duplicates.length,
+        duplicates
+      });
+    }
+
+    const inserted = await Question.insertMany(uniqueDocs);
+
+    const message = duplicates.length > 0
+      ? `Imported ${inserted.length} new question${inserted.length === 1 ? '' : 's'}. Skipped ${duplicates.length} duplicate question${duplicates.length === 1 ? '' : 's'}.`
+      : `Successfully uploaded ${inserted.length} questions into the CRT question bank!`;
 
     return res.status(201).json({
       success: true,
-      message: `Successfully uploaded ${inserted.length} questions into the CRT question bank!`,
-      count: inserted.length
+      message,
+      count: inserted.length,
+      skipped_count: duplicates.length,
+      duplicates
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });

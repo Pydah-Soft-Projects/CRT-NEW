@@ -56,6 +56,7 @@ import {
   getCrtColleges,
   getCrtQuestions,
   createCrtQuestion,
+  checkCrtDuplicateQuestions,
   bulkUploadCrtQuestions,
   updateCrtQuestion,
   deleteCrtQuestion,
@@ -363,6 +364,8 @@ export default function CRTUpload() {
   const [parsedImportRows, setParsedImportRows] = useState([]);
   const [importFileName, setImportFileName] = useState('');
   const [isImportSubmitting, setIsImportSubmitting] = useState(false);
+  const [isCheckingDuplicates, setIsCheckingDuplicates] = useState(false);
+  const lastImportCheckKeyRef = useRef('');
 
   // Bulk Sentences (Speaking & Versant Quick Input)
   const [isBulkSentenceModalOpen, setIsBulkSentenceModalOpen] = useState(false);
@@ -910,6 +913,112 @@ export default function CRTUpload() {
     e.target.value = '';
   };
 
+  const importStats = useMemo(() => {
+    const total = parsedImportRows.length;
+    const duplicateCount = parsedImportRows.filter(r => r.isDuplicate).length;
+    const alreadyExistsCount = parsedImportRows.filter(r => r.duplicateReason === 'already_exists').length;
+    const duplicateInFileCount = parsedImportRows.filter(r => r.duplicateReason === 'duplicate_in_file').length;
+    const newCount = total - duplicateCount;
+    return { total, newCount, duplicateCount, alreadyExistsCount, duplicateInFileCount };
+  }, [parsedImportRows]);
+
+  const runImportDuplicateValidation = useCallback(async (rows, scopeList, notify = false) => {
+    if (!Array.isArray(rows) || rows.length === 0 || !currentModule || !currentTopic) {
+      return rows;
+    }
+
+    const parsedColIds = (Array.isArray(scopeList) ? scopeList : [])
+      .map(Number)
+      .filter(n => !isNaN(n) && n > 0);
+    const isGlobal = parsedColIds.length === 0;
+    const checkKey = `${currentModule._id}::${currentTopic._id}::${parsedColIds.slice().sort((a, b) => a - b).join(',')}::${rows.length}::${rows.map(r => r.idx).join(',')}`;
+    lastImportCheckKeyRef.current = checkKey;
+
+    try {
+      setIsCheckingDuplicates(true);
+      const res = await checkCrtDuplicateQuestions({
+        module_id: currentModule.code,
+        main_module_id: currentModule._id,
+        topic_id: currentTopic._id,
+        subcategory: currentTopic.code || currentTopic.name,
+        level_id: selectedLevel !== 'all' ? parseInt(selectedLevel, 10) : 1,
+        college_ids: parsedColIds,
+        college_id: parsedColIds[0] || null,
+        is_global: isGlobal,
+        questions: rows
+      });
+
+      const statusList = res?.data?.data?.results || [];
+      const statusMap = new Map(statusList.map(s => [s.idx, s]));
+      const validated = rows.map((row) => {
+        const st = statusMap.get(row.idx);
+        return {
+          ...row,
+          isDuplicate: Boolean(st?.is_duplicate),
+          duplicateReason: st?.duplicate_reason || null
+        };
+      });
+
+      setParsedImportRows(validated);
+
+      if (notify) {
+        const dupCount = validated.filter(r => r.isDuplicate).length;
+        const newCount = validated.length - dupCount;
+        if (newCount === 0) {
+          toast.error(`All ${validated.length} questions already exist in this topic!`);
+        } else if (dupCount > 0) {
+          toast(`Parsed ${validated.length} questions: ${newCount} new, ${dupCount} duplicate${dupCount === 1 ? '' : 's'} will be skipped.`, { icon: '⚠️' });
+        } else {
+          toast.success(`Parsed ${validated.length} questions ready to import!`);
+        }
+      }
+      return validated;
+    } catch (err) {
+      // Fallback to local loaded-questions comparison if duplicate-check API is unavailable
+      const normalize = (v) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+      const buildKey = (q) => {
+        const colList = Array.isArray(q.college_ids) && q.college_ids.length > 0
+          ? q.college_ids
+          : (q.college_id ? [q.college_id] : parsedColIds);
+        const sortedCols = [...new Set(colList.map(Number).filter(n => !isNaN(n) && n > 0))].sort((a, b) => a - b);
+        const scope = sortedCols.length === 0 ? 'global' : sortedCols.join(',');
+        return `${normalize(q.text)}::${normalize(q.audio_script)}::${normalize(q.reference_text)}::lvl:${parseInt(q.level_id, 10) || 1}::scope:${scope}`;
+      };
+      const existingKeys = new Set(questions.map(buildKey));
+      const seenKeys = new Set();
+      const validated = rows.map((row) => {
+        const key = buildKey(row);
+        let duplicateReason = null;
+        if (existingKeys.has(key)) duplicateReason = 'already_exists';
+        else if (seenKeys.has(key)) duplicateReason = 'duplicate_in_file';
+        else seenKeys.add(key);
+        return { ...row, isDuplicate: Boolean(duplicateReason), duplicateReason };
+      });
+      setParsedImportRows(validated);
+      if (notify) {
+        const dupCount = validated.filter(r => r.isDuplicate).length;
+        const newCount = validated.length - dupCount;
+        if (newCount === 0) toast.error(`All ${validated.length} questions already exist in this topic!`);
+        else if (dupCount > 0) toast(`Parsed ${validated.length} questions: ${newCount} new, ${dupCount} duplicate${dupCount === 1 ? '' : 's'} will be skipped.`, { icon: '⚠️' });
+        else toast.success(`Parsed ${validated.length} questions ready to import!`);
+      }
+      return validated;
+    } finally {
+      setIsCheckingDuplicates(false);
+    }
+  }, [currentModule, currentTopic, selectedLevel, questions]);
+
+  useEffect(() => {
+    if (!isImportModalOpen || parsedImportRows.length === 0 || !currentModule || !currentTopic) return;
+    const parsedColIds = (Array.isArray(importCollegeScopes) ? importCollegeScopes : [])
+      .map(Number)
+      .filter(n => !isNaN(n) && n > 0);
+    const checkKey = `${currentModule._id}::${currentTopic._id}::${parsedColIds.slice().sort((a, b) => a - b).join(',')}::${parsedImportRows.length}::${parsedImportRows.map(r => r.idx).join(',')}`;
+    if (lastImportCheckKeyRef.current !== checkKey) {
+      runImportDuplicateValidation(parsedImportRows, importCollegeScopes, false);
+    }
+  }, [isImportModalOpen, importCollegeScopes, currentModule, currentTopic, parsedImportRows, runImportDuplicateValidation]);
+
   const processParsedImport = (rows) => {
     const activeLvl = selectedLevel !== 'all' ? parseInt(selectedLevel, 10) : 1;
     const parsed = [];
@@ -952,20 +1061,18 @@ export default function CRTUpload() {
         audio_script: String(script).trim(),
         explanation: String(r.explanation || '').trim(),
         level_id: r.level ? parseInt(r.level, 10) : activeLvl,
-        college_id: rowColId
+        college_id: rowColId,
+        isDuplicate: false,
+        duplicateReason: null
       });
     });
 
     if (parsed.length > 0) {
+      const initialScopes = selectedCollegeFilters.length > 0 ? [...selectedCollegeFilters] : [];
       setParsedImportRows(parsed);
-      // Pre-select import college scope from current filters if active
-      if (selectedCollegeFilters.length > 0) {
-        setImportCollegeScopes([...selectedCollegeFilters]);
-      } else {
-        setImportCollegeScopes([]);
-      }
+      setImportCollegeScopes(initialScopes);
       setIsImportModalOpen(true);
-      toast.success(`Parsed ${parsed.length} questions ready to import!`);
+      runImportDuplicateValidation(parsed, initialScopes, true);
     } else {
       toast.error('No valid question rows found in file');
     }
@@ -974,6 +1081,12 @@ export default function CRTUpload() {
   const handleConfirmImport = async () => {
     if (!currentModule || !currentTopic) {
       toast.error('Please select a main module and topic first');
+      return;
+    }
+
+    const rowsToImport = parsedImportRows.filter(r => !r.isDuplicate);
+    if (rowsToImport.length === 0) {
+      toast.error('All questions in this file already exist in this topic. Nothing new to import.');
       return;
     }
 
@@ -1002,14 +1115,15 @@ export default function CRTUpload() {
         college_id: parsedColIds[0] || null,
         college_name: isGlobal ? 'All Colleges' : colName,
         is_global: isGlobal,
-        questions: parsedImportRows
+        questions: rowsToImport
       };
 
       const res = await bulkUploadCrtQuestions(payload);
-      toast.success(res?.data?.message || `Imported ${parsedImportRows.length} questions successfully!`);
+      toast.success(res?.data?.message || `Imported ${rowsToImport.length} questions successfully!`);
       setIsImportModalOpen(false);
       setParsedImportRows([]);
       setImportFileName('');
+      lastImportCheckKeyRef.current = '';
       await loadQuestions();
       await fetchStructure(true);
     } catch (err) {
@@ -2462,6 +2576,42 @@ export default function CRTUpload() {
                 </div>
               </div>
 
+              {/* Duplicate Validation Banner */}
+              {parsedImportRows.length > 0 && (isCheckingDuplicates || importStats.duplicateCount > 0) && (
+                <div
+                  className={`p-3 rounded-xl border flex items-start gap-2.5 text-xs ${
+                    isCheckingDuplicates
+                      ? 'bg-blue-50 border-blue-200 text-blue-800'
+                      : importStats.newCount === 0
+                      ? 'bg-rose-50 border-rose-200 text-rose-800'
+                      : 'bg-amber-50 border-amber-200 text-amber-800'
+                  }`}
+                >
+                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                  <div className="flex-1">
+                    {isCheckingDuplicates ? (
+                      <p className="font-semibold">Checking for already uploaded duplicate questions...</p>
+                    ) : importStats.newCount === 0 ? (
+                      <div>
+                        <p className="font-bold">Duplicate upload detected — all {importStats.total} question{importStats.total === 1 ? '' : 's'} already exist in this topic.</p>
+                        <p className="text-[11px] opacity-90 mt-0.5">
+                          Please upload new questions or change the Target College Scope before importing.
+                        </p>
+                      </div>
+                    ) : (
+                      <div>
+                        <p className="font-bold">
+                          {importStats.duplicateCount} duplicate question{importStats.duplicateCount === 1 ? '' : 's'} detected and will be skipped.
+                        </p>
+                        <p className="text-[11px] opacity-90 mt-0.5">
+                          Only the {importStats.newCount} new question{importStats.newCount === 1 ? '' : 's'} marked Ready will be imported.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {parsedImportRows.length === 0 ? (
                 <div className="p-8 text-center border-2 border-dashed border-slate-200 rounded-xl space-y-3">
                   <Upload className="w-10 h-10 text-slate-400 mx-auto" />
@@ -2487,6 +2637,7 @@ export default function CRTUpload() {
                         <th className="p-2.5">Answer / Reference</th>
                         <th className="p-2.5 w-24">Scope</th>
                         <th className="p-2.5 w-16">Level</th>
+                        <th className="p-2.5 w-28">Validation</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -2506,10 +2657,17 @@ export default function CRTUpload() {
                         }
 
                         return (
-                          <tr key={idx} className="hover:bg-slate-50">
+                          <tr
+                            key={idx}
+                            className={
+                              row.isDuplicate
+                                ? 'bg-rose-50/60 text-slate-500'
+                                : 'hover:bg-slate-50'
+                            }
+                          >
                             <td className="p-2.5 text-slate-400">{idx + 1}</td>
                             <td className="p-2.5">{renderTypeBadge(row.conversion_type, row.question_type)}</td>
-                            <td className="p-2.5 truncate max-w-xs">{row.text}</td>
+                            <td className={`p-2.5 truncate max-w-xs ${row.isDuplicate ? 'line-through decoration-rose-400/70' : ''}`}>{row.text}</td>
                             <td className="p-2.5 font-semibold text-emerald-700 truncate max-w-xs">{row.correct_answer || row.reference_text}</td>
                             <td className="p-2.5">
                               {isGlobal ? (
@@ -2523,6 +2681,17 @@ export default function CRTUpload() {
                               )}
                             </td>
                             <td className="p-2.5">Level {row.level_id}</td>
+                            <td className="p-2.5">
+                              {row.isDuplicate ? (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200 whitespace-nowrap">
+                                  {row.duplicateReason === 'duplicate_in_file' ? 'Duplicate in File' : 'Already Exists'}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+                                  Ready
+                                </span>
+                              )}
+                            </td>
                           </tr>
                         );
                       })}
@@ -2540,10 +2709,22 @@ export default function CRTUpload() {
                   {parsedImportRows.length > 0 && (
                     <button
                       onClick={handleConfirmImport}
-                      disabled={isImportSubmitting}
-                      className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold"
+                      disabled={isImportSubmitting || isCheckingDuplicates || importStats.newCount === 0}
+                      className={`px-5 py-2 rounded-xl text-xs font-bold transition-colors ${
+                        isImportSubmitting || isCheckingDuplicates || importStats.newCount === 0
+                          ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
+                          : 'bg-blue-600 hover:bg-blue-700 text-white'
+                      }`}
                     >
-                      {isImportSubmitting ? 'Importing...' : `Confirm & Import (${parsedImportRows.length})`}
+                      {isImportSubmitting
+                        ? 'Importing...'
+                        : isCheckingDuplicates
+                        ? 'Validating...'
+                        : importStats.newCount === 0
+                        ? 'Already Uploaded (0 New)'
+                        : importStats.duplicateCount > 0
+                        ? `Import New (${importStats.newCount})`
+                        : `Confirm & Import (${parsedImportRows.length})`}
                     </button>
                   )}
                 </div>

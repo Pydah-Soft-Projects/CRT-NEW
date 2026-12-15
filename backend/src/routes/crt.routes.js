@@ -22,6 +22,7 @@ router.get('/colleges', crtController.getColleges);
 // Dynamic Questions Management
 router.get('/questions', crtController.getQuestions);
 router.post('/questions', crtController.createQuestion);
+router.post('/questions/check-duplicates', crtController.checkBulkQuestionDuplicates);
 router.post('/questions/bulk', crtController.bulkUploadQuestions);
 router.put('/questions/:id', crtController.updateQuestion);
 router.delete('/questions/:id', crtController.deleteQuestion);

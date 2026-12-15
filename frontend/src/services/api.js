@@ -572,6 +572,10 @@ export const createCrtQuestion = async (data) => {
   return api.post('/crt/questions', data);
 };
 
+export const checkCrtDuplicateQuestions = async (data) => {
+  return api.post('/crt/questions/check-duplicates', data);
+};
+
 export const bulkUploadCrtQuestions = async (data) => {
   return api.post('/crt/questions/bulk', data);
 };
