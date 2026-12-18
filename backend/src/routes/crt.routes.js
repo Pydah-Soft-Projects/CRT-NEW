@@ -16,6 +16,7 @@ router.delete('/modules/:id', crtController.deleteModule);
 router.post('/modules/:moduleId/topics', crtController.createTopic);
 router.put('/modules/:moduleId/topics/:topicId', crtController.updateTopic);
 router.delete('/modules/:moduleId/topics/:topicId', crtController.deleteTopic);
+router.post('/modules/:moduleId/topics/:topicId/remove-category', crtController.removeTopicCategory);
 
 // College Scopes for Questions
 router.get('/colleges', crtController.getColleges);

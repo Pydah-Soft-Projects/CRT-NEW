@@ -425,9 +425,23 @@ exports.getModules = async (req, res) => {
 
         moduleTotalQuestions += topicTotalQuestions;
 
+        const mergeCategories = (baseCats, countsMap) => {
+          const map = new Map();
+          (Array.isArray(baseCats) ? baseCats : []).forEach(c => {
+            if (c?.name) map.set(c.name.toLowerCase(), { ...c, name: c.name, code: c.code || slugify(c.name) });
+          });
+          Object.keys(countsMap || {}).forEach(catName => {
+            const key = catName.toLowerCase();
+            if (catName && !map.has(key)) {
+              map.set(key, { name: catName, code: slugify(catName), description: '' });
+            }
+          });
+          return Array.from(map.values());
+        };
+
         const enrichedLevels = globalLevels.map(lvl => ({
           ...lvl,
-          categories: Array.isArray(lvl.categories) ? lvl.categories : [],
+          categories: mergeCategories(lvl.categories, levelCategoryCounts[lvl.level]),
           category_counts: levelCategoryCounts[lvl.level] || {},
           question_count: levelCounts[lvl.level] || 0
         }));
@@ -439,12 +453,25 @@ exports.getModules = async (req, res) => {
         };
       });
 
-      const enrichedModuleLevels = globalLevels.map(lvl => ({
-        ...lvl,
-        categories: Array.isArray(lvl.categories) ? lvl.categories : [],
-        category_counts: moduleLevelCategoryCounts[lvl.level] || {},
-        question_count: moduleLevelCounts[lvl.level] || 0
-      }));
+      const enrichedModuleLevels = globalLevels.map(lvl => {
+        const countsMap = moduleLevelCategoryCounts[lvl.level] || {};
+        const catMap = new Map();
+        (Array.isArray(lvl.categories) ? lvl.categories : []).forEach(c => {
+          if (c?.name) catMap.set(c.name.toLowerCase(), { ...c, name: c.name, code: c.code || slugify(c.name) });
+        });
+        Object.keys(countsMap).forEach(catName => {
+          const key = catName.toLowerCase();
+          if (catName && !catMap.has(key)) {
+            catMap.set(key, { name: catName, code: slugify(catName), description: '' });
+          }
+        });
+        return {
+          ...lvl,
+          categories: Array.from(catMap.values()),
+          category_counts: countsMap,
+          question_count: moduleLevelCounts[lvl.level] || 0
+        };
+      });
 
       return {
         ...mod,
@@ -737,6 +764,95 @@ exports.deleteTopic = async (req, res) => {
     return res.json({
       success: true,
       message: `Topic '${topicName}' removed successfully`
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * POST /crt/modules/:moduleId/topics/:topicId/remove-category
+ * Remove a category from a specific level and clear that category tag on matching questions in the topic
+ */
+exports.removeTopicCategory = async (req, res) => {
+  try {
+    const { moduleId, topicId } = req.params;
+    const { level, category } = req.body;
+    const catName = String(category || '').trim();
+    const levelNum = parseInt(level, 10);
+
+    if (!catName) {
+      return res.status(400).json({ success: false, message: 'Category name is required' });
+    }
+
+    const mod = await CrtModule.findById(moduleId);
+    if (!mod) {
+      return res.status(404).json({ success: false, message: 'Main module not found' });
+    }
+
+    const topic = mod.topics.id(topicId);
+    if (!topic) {
+      return res.status(404).json({ success: false, message: 'Topic not found' });
+    }
+
+    // Clear category tag on questions in this topic & level
+    const escapedCat = catName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const qFilter = {
+      $and: [
+        {
+          $or: [
+            { main_module_id: mod._id },
+            { module_id: mod.code },
+            { module_id: String(mod._id) }
+          ]
+        },
+        {
+          $or: [
+            { topic_id: String(topic._id) },
+            { subcategory: topic.code },
+            { subcategory: topic.name }
+          ]
+        },
+        { category: new RegExp(`^${escapedCat}$`, 'i') }
+      ]
+    };
+    if (!isNaN(levelNum)) {
+      qFilter.$and.push({ level_id: levelNum });
+    }
+    await Question.updateMany(qFilter, { $set: { category: '' } });
+
+    // Remove from module's global level categories if no other topic in this module still has questions in that category & level
+    const stillUsedElsewhere = await Question.exists({
+      $and: [
+        {
+          $or: [
+            { main_module_id: mod._id },
+            { module_id: mod.code },
+            { module_id: String(mod._id) }
+          ]
+        },
+        ...(isNaN(levelNum) ? [] : [{ level_id: levelNum }]),
+        { category: new RegExp(`^${escapedCat}$`, 'i') }
+      ]
+    });
+
+    if (!stillUsedElsewhere) {
+      const resolved = formatTopicLevels(resolveModuleLevels(mod));
+      resolved.forEach((lvl) => {
+        if (isNaN(levelNum) || Number(lvl.level) === levelNum) {
+          lvl.categories = (lvl.categories || []).filter(
+            c => String(c.name || '').toLowerCase() !== catName.toLowerCase()
+          );
+        }
+      });
+      mod.levels = resolved;
+      mod.updated_at = new Date();
+      await mod.save();
+    }
+
+    return res.json({
+      success: true,
+      message: `Category '${catName}' removed from ${topic.name}${!isNaN(levelNum) ? ` (Level ${levelNum})` : ''}`
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -1060,6 +1176,7 @@ exports.createQuestion = async (req, res) => {
     });
 
     await question.save();
+    await syncCategoriesToModuleLevels([question]);
 
     return res.status(201).json({
       success: true,
@@ -1068,6 +1185,73 @@ exports.createQuestion = async (req, res) => {
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const syncCategoriesToModuleLevels = async (docs = []) => {
+  try {
+    const byModule = new Map();
+    for (const d of docs) {
+      const cat = String(d?.category || '').trim();
+      if (!cat) continue;
+      const modKey = d.main_module_id ? String(d.main_module_id) : String(d.module_id || '');
+      if (!modKey) continue;
+      if (!byModule.has(modKey)) {
+        byModule.set(modKey, {
+          main_module_id: d.main_module_id || null,
+          module_id: d.module_id || null,
+          entries: []
+        });
+      }
+      byModule.get(modKey).entries.push({
+        level_id: parseInt(d.level_id, 10) || 1,
+        category: cat
+      });
+    }
+
+    for (const group of byModule.values()) {
+      let mod = null;
+      if (group.main_module_id && /^[0-9a-fA-F]{24}$/.test(String(group.main_module_id))) {
+        mod = await CrtModule.findById(group.main_module_id);
+      }
+      if (!mod && group.module_id) {
+        mod = await CrtModule.findOne({ code: String(group.module_id).toLowerCase() });
+      }
+      if (!mod) continue;
+
+      const resolved = formatTopicLevels(resolveModuleLevels(mod));
+      let changed = !Array.isArray(mod.levels) || mod.levels.length === 0;
+
+      for (const { level_id, category } of group.entries) {
+        let lvl = resolved.find(l => Number(l.level) === Number(level_id));
+        if (!lvl) {
+          lvl = {
+            level: Number(level_id),
+            name: `Level ${level_id}`,
+            description: '',
+            categories: []
+          };
+          resolved.push(lvl);
+          resolved.sort((a, b) => a.level - b.level);
+          changed = true;
+        }
+        const exists = (lvl.categories || []).some(
+          c => String(c.name || '').toLowerCase() === category.toLowerCase()
+        );
+        if (!exists) {
+          lvl.categories = [...(lvl.categories || []), { name: category, code: slugify(category), description: '' }];
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        mod.levels = resolved;
+        mod.updated_at = new Date();
+        await mod.save();
+      }
+    }
+  } catch (err) {
+    console.warn('[CRT] syncCategoriesToModuleLevels warning:', err.message);
   }
 };
 
@@ -1360,6 +1544,7 @@ exports.bulkUploadQuestions = async (req, res) => {
     }
 
     const inserted = await Question.insertMany(uniqueDocs);
+    await syncCategoriesToModuleLevels(inserted);
 
     const message = duplicates.length > 0
       ? `Imported ${inserted.length} new question${inserted.length === 1 ? '' : 's'}. Skipped ${duplicates.length} duplicate question${duplicates.length === 1 ? '' : 's'}.`

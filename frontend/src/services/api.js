@@ -571,6 +571,10 @@ export const deleteCrtTopic = async (moduleId, topicId) => {
   return api.delete(`/crt/modules/${moduleId}/topics/${topicId}`);
 };
 
+export const removeCrtTopicCategory = async (moduleId, topicId, data) => {
+  return api.post(`/crt/modules/${moduleId}/topics/${topicId}/remove-category`, data);
+};
+
 export const getCrtColleges = async () => {
   return api.get('/crt/colleges');
 };

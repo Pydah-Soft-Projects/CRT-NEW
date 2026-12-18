@@ -55,6 +55,7 @@ import {
   createCrtTopic,
   updateCrtTopic,
   deleteCrtTopic,
+  removeCrtTopicCategory,
   getCrtColleges,
   getCrtQuestions,
   createCrtQuestion,
@@ -270,7 +271,6 @@ export default function CRTUpload() {
   const [isAddingLevel, setIsAddingLevel] = useState(false);
   const [editingLevelNum, setEditingLevelNum] = useState(null);
   const [editLevelDraft, setEditLevelDraft] = useState({ name: '', description: '' });
-  const [levelCategoryInputs, setLevelCategoryInputs] = useState({});
 
   // College Scope Filtering & Options (multi-selection, empty = All Colleges)
   const [colleges, setColleges] = useState([]);
@@ -397,7 +397,6 @@ export default function CRTUpload() {
     module_type: 'mcq',
     levels: DEFAULT_LEVEL_PRESETS.map(l => ({ ...l, categories: [] }))
   });
-  const [moduleModalCategoryInputs, setModuleModalCategoryInputs] = useState({});
 
   const [isTopicModalOpen, setIsTopicModalOpen] = useState(false);
   const [editingTopic, setEditingTopic] = useState(null);
@@ -945,6 +944,47 @@ export default function CRTUpload() {
     return topics.find(t => String(t._id) === String(importTopicId)) || currentTopic || topics[0] || null;
   }, [currentModule, currentTopic, importTopicId]);
 
+  const importCategoryStats = useMemo(() => {
+    const lvlObj = (currentModule?.levels || importTopicObj?.levels || []).find(
+      l => Number(l.level) === Number(importLevel)
+    );
+    const existingSet = new Set(
+      (Array.isArray(lvlObj?.categories) ? lvlObj.categories : [])
+        .map(c => String(c?.name || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+
+    const catMap = new Map();
+    let uncategorizedCount = 0;
+    parsedImportRows.forEach((row) => {
+      const cat = String(row.category || importCategory || '').trim();
+      if (!cat) {
+        uncategorizedCount += 1;
+        return;
+      }
+      const key = cat.toLowerCase();
+      if (!catMap.has(key)) {
+        catMap.set(key, {
+          name: cat,
+          count: 0,
+          isNew: !existingSet.has(key)
+        });
+      }
+      catMap.get(key).count += 1;
+    });
+
+    const allCategories = Array.from(catMap.values());
+    const newCategories = allCategories.filter(c => c.isNew);
+    const existingCategories = allCategories.filter(c => !c.isNew);
+    return {
+      existingSet,
+      allCategories,
+      newCategories,
+      existingCategories,
+      uncategorizedCount
+    };
+  }, [parsedImportRows, currentModule, importTopicObj, importLevel, importCategory]);
+
   const runImportDuplicateValidation = useCallback(async (rows, scopeList, notify = false) => {
     const targetTopic = importTopicObj || currentTopic;
     if (!Array.isArray(rows) || rows.length === 0 || !currentModule || !targetTopic) {
@@ -1297,7 +1337,6 @@ export default function CRTUpload() {
         levels: DEFAULT_LEVEL_PRESETS.map(l => ({ ...l, categories: [] }))
       });
     }
-    setModuleModalCategoryInputs({});
     setIsModuleModalOpen(true);
   };
 
@@ -1937,7 +1976,6 @@ export default function CRTUpload() {
               <div className="space-y-3">
                 {(currentTopic?.levels || []).map((lvl) => {
                   const isEditingThis = editingLevelNum === lvl.level;
-                  const catInput = levelCategoryInputs[lvl.level] || '';
                   const categories = Array.isArray(lvl.categories) ? lvl.categories : [];
                   return (
                     <div key={lvl.level} className="p-4 bg-white border border-slate-200 rounded-xl space-y-3 shadow-2xs">
@@ -2044,7 +2082,7 @@ export default function CRTUpload() {
 
                         <div className="flex flex-wrap items-center gap-1.5">
                           {categories.length === 0 ? (
-                            <span className="text-[11px] text-slate-400 italic">No categories yet (e.g. Google, Microsoft)</span>
+                            <span className="text-[11px] text-slate-400 italic">No categories yet — categories are added automatically when uploading Excel/CSV questions with a category column.</span>
                           ) : (
                             categories.map((cat) => {
                               const catCount = lvl.category_counts?.[cat.name] || 0;
@@ -2088,54 +2126,6 @@ export default function CRTUpload() {
                               );
                             })
                           )}
-                        </div>
-
-                        <div className="flex items-center gap-2 pt-1">
-                          <input
-                            type="text"
-                            value={catInput}
-                            onChange={(e) => setLevelCategoryInputs(prev => ({ ...prev, [lvl.level]: e.target.value }))}
-                            onKeyDown={async (e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                const name = catInput.trim();
-                                if (!name) return;
-                                if (categories.some(c => c.name.toLowerCase() === name.toLowerCase())) {
-                                  return toast.error('Category already exists in this level');
-                                }
-                                const updated = (currentTopic?.levels || []).map(l =>
-                                  l.level === lvl.level
-                                    ? { ...l, categories: [...(l.categories || []), { name }] }
-                                    : l
-                                );
-                                await handleSaveTopicLevels(updated, `Category '${name}' added!`);
-                                setLevelCategoryInputs(prev => ({ ...prev, [lvl.level]: '' }));
-                              }
-                            }}
-                            placeholder="Add category (e.g. Google, Microsoft)..."
-                            className="flex-1 max-w-xs px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:bg-white focus:border-indigo-400"
-                          />
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const name = catInput.trim();
-                              if (!name) return;
-                              if (categories.some(c => c.name.toLowerCase() === name.toLowerCase())) {
-                                return toast.error('Category already exists in this level');
-                              }
-                              const updated = (currentTopic?.levels || []).map(l =>
-                                l.level === lvl.level
-                                  ? { ...l, categories: [...(l.categories || []), { name }] }
-                                  : l
-                              );
-                              await handleSaveTopicLevels(updated, `Category '${name}' added!`);
-                              setLevelCategoryInputs(prev => ({ ...prev, [lvl.level]: '' }));
-                            }}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold"
-                          >
-                            <Plus className="w-3 h-3" />
-                            <span>Add Category</span>
-                          </button>
                         </div>
                       </div>
                     </div>
@@ -3203,6 +3193,54 @@ export default function CRTUpload() {
                 </div>
               )}
 
+              {/* Category Mapping Summary Banner */}
+              {parsedImportRows.length > 0 && (
+                <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                      <Tag className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>Category Mapping Summary (Level {importLevel})</span>
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        {importCategoryStats.newCategories.length} New {importCategoryStats.newCategories.length === 1 ? 'Category' : 'Categories'}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        {importCategoryStats.existingCategories.length} Already Mapped
+                      </span>
+                      {importCategoryStats.uncategorizedCount > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                          {importCategoryStats.uncategorizedCount} Uncategorized
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {importCategoryStats.allCategories.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {importCategoryStats.newCategories.map(cat => (
+                        <span
+                          key={`new-${cat.name}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100/80 text-emerald-800 border border-emerald-200"
+                        >
+                          <span>+ {cat.name}</span>
+                          <span className="opacity-75">({cat.count} Qs · New)</span>
+                        </span>
+                      ))}
+                      {importCategoryStats.existingCategories.map(cat => (
+                        <span
+                          key={`mapped-${cat.name}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100/80 text-indigo-800 border border-indigo-200"
+                        >
+                          <span>{cat.name}</span>
+                          <span className="opacity-75">({cat.count} Qs · Mapped)</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {parsedImportRows.length === 0 ? (
                 <div className="p-8 text-center border-2 border-dashed border-slate-200 rounded-xl space-y-3">
                   <Upload className="w-10 h-10 text-slate-400 mx-auto" />
@@ -3228,6 +3266,7 @@ export default function CRTUpload() {
                         <th className="p-2.5">Answer / Reference</th>
                         <th className="p-2.5 w-24">Scope</th>
                         <th className="p-2.5 w-16">Level</th>
+                        <th className="p-2.5 w-28">Category</th>
                         <th className="p-2.5 w-28">Validation</th>
                       </tr>
                     </thead>
@@ -3272,6 +3311,24 @@ export default function CRTUpload() {
                               )}
                             </td>
                             <td className="p-2.5">Level {row.level_id}</td>
+                            <td className="p-2.5">
+                              {(() => {
+                                const rowCat = String(row.category || importCategory || '').trim();
+                                if (!rowCat) return <span className="text-slate-400">—</span>;
+                                const isNewCat = !importCategoryStats.existingSet.has(rowCat.toLowerCase());
+                                return (
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${
+                                      isNewCat
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                    }`}
+                                  >
+                                    {rowCat} ({isNewCat ? 'New' : 'Mapped'})
+                                  </span>
+                                );
+                              })()}
+                            </td>
                             <td className="p-2.5">
                               {row.isDuplicate ? (
                                 <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200 whitespace-nowrap">
@@ -3692,8 +3749,6 @@ export default function CRTUpload() {
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pr-1">
                     {(moduleForm.levels || []).map((lvl, idx) => {
-                      const cats = Array.isArray(lvl.categories) ? lvl.categories : [];
-                      const catDraft = moduleModalCategoryInputs[lvl.level] || '';
                       return (
                         <div key={lvl.level} className="p-3 bg-white rounded-xl border border-blue-200 space-y-2">
                           <div className="flex items-center gap-2">
@@ -3738,70 +3793,6 @@ export default function CRTUpload() {
                             placeholder="Level description (optional)..."
                             className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[11px] focus:outline-none focus:bg-white"
                           />
-
-                          {/* Categories inside this level */}
-                          <div className="pt-1.5 border-t border-slate-100 space-y-1.5">
-                            <div className="flex flex-wrap items-center gap-1">
-                              {cats.map(cat => (
-                                <span
-                                  key={cat.code || cat.name}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
-                                >
-                                  <span>{cat.name}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const updated = [...moduleForm.levels];
-                                      updated[idx] = {
-                                        ...updated[idx],
-                                        categories: cats.filter(c => c.name !== cat.name)
-                                      };
-                                      setModuleForm({ ...moduleForm, levels: updated });
-                                    }}
-                                    className="text-indigo-400 hover:text-rose-600"
-                                  >
-                                    <X className="w-2.5 h-2.5" />
-                                  </button>
-                                </span>
-                              ))}
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="text"
-                                value={catDraft}
-                                onChange={(e) => setModuleModalCategoryInputs(prev => ({ ...prev, [lvl.level]: e.target.value }))}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    const val = catDraft.trim();
-                                    if (!val) return;
-                                    if (cats.some(c => c.name.toLowerCase() === val.toLowerCase())) return;
-                                    const updated = [...moduleForm.levels];
-                                    updated[idx] = { ...updated[idx], categories: [...cats, { name: val }] };
-                                    setModuleForm({ ...moduleForm, levels: updated });
-                                    setModuleModalCategoryInputs(prev => ({ ...prev, [lvl.level]: '' }));
-                                  }
-                                }}
-                                placeholder="Add category (e.g. Google, Microsoft)..."
-                                className="flex-1 min-w-0 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[11px] focus:outline-none focus:bg-white"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const val = catDraft.trim();
-                                  if (!val) return;
-                                  if (cats.some(c => c.name.toLowerCase() === val.toLowerCase())) return;
-                                  const updated = [...moduleForm.levels];
-                                  updated[idx] = { ...updated[idx], categories: [...cats, { name: val }] };
-                                  setModuleForm({ ...moduleForm, levels: updated });
-                                  setModuleModalCategoryInputs(prev => ({ ...prev, [lvl.level]: '' }));
-                                }}
-                                className="px-2 py-1 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg text-[10px] font-bold hover:bg-indigo-100 shrink-0"
-                              >
-                                + Cat
-                              </button>
-                            </div>
-                          </div>
                         </div>
                       );
                     })}
@@ -3867,8 +3858,85 @@ export default function CRTUpload() {
                 </div>
 
                 <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-xl text-[11px] text-blue-900 font-medium">
-                  Levels &amp; categories are inherited automatically from <strong>{currentModule?.name}</strong>. You can add or edit levels in the module settings or the Levels tab.
+                  Levels are inherited automatically from <strong>{currentModule?.name}</strong>. Categories are added dynamically when uploading Excel/CSV questions.
                 </div>
+
+                {editingTopic && (
+                  <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+                    <div className="text-xs font-bold text-slate-800 uppercase flex items-center gap-1.5">
+                      <Tag className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>Categories in this Topic</span>
+                    </div>
+                    {(() => {
+                      const levelsWithCats = (editingTopic.levels || []).filter(
+                        l => Array.isArray(l.categories) && l.categories.length > 0
+                      );
+                      if (levelsWithCats.length === 0) {
+                        return (
+                          <p className="text-[11px] text-slate-400 italic">
+                            No categories mapped in this topic yet.
+                          </p>
+                        );
+                      }
+                      return (
+                        <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                          {levelsWithCats.map(lvl => (
+                            <div key={lvl.level} className="p-2 bg-white rounded-lg border border-slate-200 space-y-1.5">
+                              <div className="text-[11px] font-bold text-slate-600">
+                                Level {lvl.level} — {lvl.name}
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {lvl.categories.map(cat => {
+                                  const catCount = lvl.category_counts?.[cat.name] || 0;
+                                  return (
+                                    <span
+                                      key={cat.code || cat.name}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                    >
+                                      <span>{cat.name}</span>
+                                      {catCount > 0 && (
+                                        <span className="text-[10px] text-indigo-500">({catCount})</span>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          if (!window.confirm(`Delete category '${cat.name}' from Level ${lvl.level} in '${editingTopic.name}'?`)) return;
+                                          try {
+                                            await removeCrtTopicCategory(currentModule._id, editingTopic._id, {
+                                              level: lvl.level,
+                                              category: cat.name
+                                            });
+                                            toast.success(`Category '${cat.name}' deleted`);
+                                            setEditingTopic(prev => prev ? ({
+                                              ...prev,
+                                              levels: (prev.levels || []).map(l =>
+                                                l.level === lvl.level
+                                                  ? { ...l, categories: (l.categories || []).filter(c => c.name !== cat.name) }
+                                                  : l
+                                              )
+                                            }) : prev);
+                                            await fetchStructure(true);
+                                            await loadQuestions();
+                                          } catch (err) {
+                                            toast.error(err?.response?.data?.message || 'Failed to delete category');
+                                          }
+                                        }}
+                                        className="text-indigo-400 hover:text-rose-600"
+                                        title={`Delete ${cat.name}`}
+                                      >
+                                        <X className="w-3 h-3" />
+                                      </button>
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
 
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                   <button type="button" onClick={() => setIsTopicModalOpen(false)} className="px-4 py-2 border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold">
