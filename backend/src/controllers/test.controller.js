@@ -152,8 +152,33 @@ exports.getAutoPracticeQuestions = async (req, res) => {
     const moduleType = req.query.module || req.body.module || 'crt';
     const topic = req.query.topic || req.body.topic || 'aptitude';
     const count = parseInt(req.query.count || req.body.count || 25, 10);
+    const level = req.query.level || req.body.level || null;
+    const college_id = req.query.college_id || req.body.college_id || null;
+    const category = req.query.category || req.body.category || '';
+    const rawCategories = req.query.categories || req.body.categories;
+    const categories = Array.isArray(rawCategories)
+      ? rawCategories.map(c => String(c || '').trim()).filter(Boolean)
+      : (typeof rawCategories === 'string' && rawCategories.trim()
+        ? rawCategories.split(',').map(c => c.trim()).filter(Boolean)
+        : []);
+    let categorySelections = req.body.categorySelections || [];
+    if (typeof req.query.categorySelections === 'string' && req.query.categorySelections.trim()) {
+      try {
+        categorySelections = JSON.parse(req.query.categorySelections);
+      } catch (e) {
+        categorySelections = [];
+      }
+    }
 
-    const result = await questionBankService.getAutoPracticeQuestions(moduleType, topic, count);
+    const result = await questionBankService.getAutoPracticeQuestions(
+      moduleType,
+      topic,
+      count,
+      level,
+      [],
+      1,
+      { college_id, category, categories, categorySelections }
+    );
     return res.json(result);
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -170,6 +195,7 @@ exports.createOnlineTest = async (req, res) => {
       description,
       module_id,
       subcategory,
+      level_id,
       duration,
       startDateTime,
       endDateTime,
@@ -225,6 +251,7 @@ exports.createOnlineTest = async (req, res) => {
       description: description || '',
       module_id: (module_id || 'CRT').toUpperCase(),
       subcategory: subcategory || 'general',
+      level_id: level_id ? parseInt(level_id, 10) : 1,
       test_type: test_type || 'online_exam',
       duration: parseInt(duration, 10) || 30,
       startDateTime: startDateTime ? new Date(startDateTime) : new Date(),

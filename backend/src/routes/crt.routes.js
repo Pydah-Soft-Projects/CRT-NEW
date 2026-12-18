@@ -9,6 +9,7 @@ router.use(authenticateToken);
 router.get('/modules', crtController.getModules);
 router.post('/modules', crtController.createModule);
 router.put('/modules/:id', crtController.updateModule);
+router.put('/modules/:id/levels', crtController.updateModuleLevels);
 router.delete('/modules/:id', crtController.deleteModule);
 
 // Dynamic Topics under a Main Module with Level configuration

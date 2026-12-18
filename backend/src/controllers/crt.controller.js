@@ -14,12 +14,83 @@ const slugify = (text) => {
     .replace(/^-+|-+$/g, '');
 };
 
+// Helper to format levels with categories
+const formatTopicLevels = (levels = []) => {
+  return levels.map((lvl, idx) => {
+    if (typeof lvl === 'number') {
+      return {
+        level: lvl,
+        name: `Level ${lvl}`,
+        description: `Difficulty level ${lvl}`,
+        categories: []
+      };
+    }
+    const rawCategories = Array.isArray(lvl.categories) ? lvl.categories : [];
+    const seenCodes = new Set();
+    const categories = [];
+    rawCategories.forEach((cat) => {
+      const catName = typeof cat === 'string' ? cat.trim() : String(cat?.name || '').trim();
+      if (!catName) return;
+      const catCode = slugify(typeof cat === 'object' && cat?.code ? cat.code : catName);
+      if (!catCode || seenCodes.has(catCode)) return;
+      seenCodes.add(catCode);
+      categories.push({
+        name: catName,
+        code: catCode,
+        description: typeof cat === 'object' && cat?.description ? String(cat.description).trim() : ''
+      });
+    });
+    return {
+      level: parseInt(lvl.level || idx + 1, 10),
+      name: (lvl.name && lvl.name.trim()) ? lvl.name.trim() : `Level ${lvl.level || idx + 1}`,
+      description: (lvl.description || '').trim(),
+      categories
+    };
+  });
+};
+
 // Standard Level Presets
 const standardLevels = [
-  { level: 1, name: 'Level 1 (Beginner)', description: 'Fundamental concepts, basic formulas, and direct problems' },
-  { level: 2, name: 'Level 2 (Intermediate)', description: 'Standard exam problems and moderate multi-step questions' },
-  { level: 3, name: 'Level 3 (Advanced)', description: 'Complex scenarios, high-difficulty, and speed shortcuts' }
+  { level: 1, name: 'Level 1 (Beginner)', description: 'Fundamental concepts, basic formulas, and direct problems', categories: [] },
+  { level: 2, name: 'Level 2 (Intermediate)', description: 'Standard exam problems and moderate multi-step questions', categories: [] },
+  { level: 3, name: 'Level 3 (Advanced)', description: 'Complex scenarios, high-difficulty, and speed shortcuts', categories: [] },
+  { level: 4, name: 'Level 4 (Expert)', description: 'Campus placement round 2 and competitive benchmarks', categories: [] },
+  { level: 5, name: 'Level 5 (Mastery)', description: 'Mastery tier, deep analytical and optimization queries', categories: [] }
 ];
+
+// Resolve global levels for a module (falls back to merging existing topic levels so existing DB data/mappings are preserved)
+const resolveModuleLevels = (mod) => {
+  if (Array.isArray(mod?.levels) && mod.levels.length > 0) {
+    return mod.levels;
+  }
+  const mergedMap = new Map();
+  (mod?.topics || []).forEach((t) => {
+    (t.levels || []).forEach((lvl) => {
+      const lvlNum = Number(lvl.level);
+      if (!lvlNum) return;
+      if (!mergedMap.has(lvlNum)) {
+        mergedMap.set(lvlNum, {
+          level: lvlNum,
+          name: lvl.name || `Level ${lvlNum}`,
+          description: lvl.description || '',
+          categories: Array.isArray(lvl.categories) ? [...lvl.categories] : []
+        });
+      } else {
+        const existing = mergedMap.get(lvlNum);
+        const existingCats = new Map((existing.categories || []).map(c => [c.code || slugify(c.name), c]));
+        (lvl.categories || []).forEach(c => {
+          const key = c.code || slugify(c.name);
+          if (key && !existingCats.has(key)) existingCats.set(key, c);
+        });
+        existing.categories = Array.from(existingCats.values());
+      }
+    });
+  });
+  if (mergedMap.size > 0) {
+    return Array.from(mergedMap.values()).sort((a, b) => a.level - b.level);
+  }
+  return standardLevels;
+};
 
 // Seed default dynamic CRT & Versant modules, topics, and levels
 const seedDefaultCrtStructure = async () => {
@@ -286,7 +357,7 @@ exports.getModules = async (req, res) => {
       .sort({ order: 1, created_at: 1 })
       .lean();
 
-    // Attach question counts per module and topic
+    // Attach question counts per module, topic, level, and category
     const counts = await Question.aggregate([
       {
         $group: {
@@ -295,7 +366,8 @@ exports.getModules = async (req, res) => {
             main_module_id: '$main_module_id',
             topic_id: '$topic_id',
             subcategory: '$subcategory',
-            level_id: '$level_id'
+            level_id: '$level_id',
+            category: '$category'
           },
           count: { $sum: 1 }
         }
@@ -304,6 +376,13 @@ exports.getModules = async (req, res) => {
 
     const enrichedModules = modules.map(mod => {
       let moduleTotalQuestions = 0;
+      const globalLevels = resolveModuleLevels(mod);
+      const moduleLevelCounts = {};
+      const moduleLevelCategoryCounts = {};
+      globalLevels.forEach(lvl => {
+        moduleLevelCounts[lvl.level] = 0;
+        moduleLevelCategoryCounts[lvl.level] = {};
+      });
 
       const topics = (mod.topics || []).filter(t => t.is_active !== false).map(topic => {
         let topicTotalQuestions = 0;
@@ -311,8 +390,10 @@ exports.getModules = async (req, res) => {
         const topicCodeStr = topic.code;
 
         const levelCounts = {};
-        (topic.levels || []).forEach(lvl => {
+        const levelCategoryCounts = {};
+        globalLevels.forEach(lvl => {
           levelCounts[lvl.level] = 0;
+          levelCategoryCounts[lvl.level] = {};
         });
 
         counts.forEach(c => {
@@ -330,14 +411,24 @@ exports.getModules = async (req, res) => {
             topicTotalQuestions += c.count;
             if (c._id.level_id !== undefined && levelCounts[c._id.level_id] !== undefined) {
               levelCounts[c._id.level_id] += c.count;
+              moduleLevelCounts[c._id.level_id] = (moduleLevelCounts[c._id.level_id] || 0) + c.count;
+              const catName = String(c._id.category || '').trim();
+              if (catName) {
+                levelCategoryCounts[c._id.level_id][catName] =
+                  (levelCategoryCounts[c._id.level_id][catName] || 0) + c.count;
+                moduleLevelCategoryCounts[c._id.level_id][catName] =
+                  (moduleLevelCategoryCounts[c._id.level_id][catName] || 0) + c.count;
+              }
             }
           }
         });
 
         moduleTotalQuestions += topicTotalQuestions;
 
-        const enrichedLevels = (topic.levels || []).map(lvl => ({
+        const enrichedLevels = globalLevels.map(lvl => ({
           ...lvl,
+          categories: Array.isArray(lvl.categories) ? lvl.categories : [],
+          category_counts: levelCategoryCounts[lvl.level] || {},
           question_count: levelCounts[lvl.level] || 0
         }));
 
@@ -348,8 +439,16 @@ exports.getModules = async (req, res) => {
         };
       });
 
+      const enrichedModuleLevels = globalLevels.map(lvl => ({
+        ...lvl,
+        categories: Array.isArray(lvl.categories) ? lvl.categories : [],
+        category_counts: moduleLevelCategoryCounts[lvl.level] || {},
+        question_count: moduleLevelCounts[lvl.level] || 0
+      }));
+
       return {
         ...mod,
+        levels: enrichedModuleLevels,
         topics,
         question_count: moduleTotalQuestions
       };
@@ -397,6 +496,9 @@ exports.createModule = async (req, res) => {
       module_type: module_type || 'mcq',
       icon: icon || 'BookOpen',
       color: color || 'indigo',
+      levels: formatTopicLevels(
+        Array.isArray(req.body.levels) && req.body.levels.length > 0 ? req.body.levels : standardLevels
+      ),
       topics: [],
       order: nextOrder,
       is_active: true
@@ -434,6 +536,9 @@ exports.updateModule = async (req, res) => {
     if (icon) mod.icon = icon;
     if (color) mod.color = color;
     if (is_active !== undefined) mod.is_active = Boolean(is_active);
+    if (Array.isArray(req.body.levels) && req.body.levels.length > 0) {
+      mod.levels = formatTopicLevels(req.body.levels);
+    }
     mod.updated_at = new Date();
 
     await mod.save();
@@ -441,6 +546,41 @@ exports.updateModule = async (req, res) => {
     return res.json({
       success: true,
       message: 'Module updated successfully',
+      data: mod
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * PUT /crt/modules/:id/levels
+ * Update global levels & categories for a Main Module (applies dynamically to all topics in the module)
+ */
+exports.updateModuleLevels = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { levels } = req.body;
+
+    if (!Array.isArray(levels) || levels.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'At least one level must be configured for the module'
+      });
+    }
+
+    const mod = await CrtModule.findById(id);
+    if (!mod) {
+      return res.status(404).json({ success: false, message: 'Module not found' });
+    }
+
+    mod.levels = formatTopicLevels(levels);
+    mod.updated_at = new Date();
+    await mod.save();
+
+    return res.json({
+      success: true,
+      message: 'Module levels and categories updated for all topics',
       data: mod
     });
   } catch (error) {
@@ -484,13 +624,6 @@ exports.createTopic = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Topic name is required' });
     }
 
-    if (!levels || !Array.isArray(levels) || levels.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'Level selection is required! Please select at least one level for this topic.'
-      });
-    }
-
     const mod = await CrtModule.findById(moduleId);
     if (!mod) {
       return res.status(404).json({ success: false, message: 'Main module not found' });
@@ -498,26 +631,18 @@ exports.createTopic = async (req, res) => {
 
     const generatedCode = (code && code.trim()) ? slugify(code) : slugify(name);
 
-    const formattedLevels = levels.map((lvl, idx) => {
-      if (typeof lvl === 'number') {
-        return {
-          level: lvl,
-          name: `Level ${lvl}`,
-          description: `Difficulty level ${lvl}`
-        };
-      }
-      return {
-        level: parseInt(lvl.level || idx + 1, 10),
-        name: (lvl.name && lvl.name.trim()) ? lvl.name.trim() : `Level ${lvl.level || idx + 1}`,
-        description: (lvl.description || '').trim()
-      };
-    });
+    // Ensure module-level global levels are initialized; if caller passes levels, update module's global levels
+    if (Array.isArray(levels) && levels.length > 0 && (!mod.levels || mod.levels.length === 0)) {
+      mod.levels = formatTopicLevels(levels);
+    } else if (!mod.levels || mod.levels.length === 0) {
+      mod.levels = formatTopicLevels(resolveModuleLevels(mod));
+    }
 
     const newTopic = {
       name: name.trim(),
       code: generatedCode,
       description: (description || '').trim(),
-      levels: formattedLevels,
+      levels: mod.levels,
       is_active: true,
       order: (mod.topics ? mod.topics.length : 0) + 1,
       created_at: new Date(),
@@ -566,24 +691,12 @@ exports.updateTopic = async (req, res) => {
       if (!Array.isArray(levels) || levels.length === 0) {
         return res.status(400).json({
           success: false,
-          message: 'At least one level must be selected for the topic'
+          message: 'At least one level must be selected for the module'
         });
       }
 
-      topic.levels = levels.map((lvl, idx) => {
-        if (typeof lvl === 'number') {
-          return {
-            level: lvl,
-            name: `Level ${lvl}`,
-            description: `Difficulty level ${lvl}`
-          };
-        }
-        return {
-          level: parseInt(lvl.level || idx + 1, 10),
-          name: (lvl.name && lvl.name.trim()) ? lvl.name.trim() : `Level ${lvl.level || idx + 1}`,
-          description: (lvl.description || '').trim()
-        };
-      });
+      mod.levels = formatTopicLevels(levels);
+      mod.updated_at = new Date();
     }
 
     topic.updated_at = new Date();
@@ -672,6 +785,7 @@ exports.getQuestions = async (req, res) => {
       module_id,
       topic_id,
       level_id,
+      category,
       conversion_type,
       question_type,
       college_id,
@@ -712,6 +826,11 @@ exports.getQuestions = async (req, res) => {
 
     if (level_id && level_id !== 'all') {
       filter.level_id = parseInt(level_id, 10);
+    }
+
+    if (category && category !== 'all') {
+      const escapedCat = String(category).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filter.category = new RegExp(`^${escapedCat}$`, 'i');
     }
 
     if (conversion_type && conversion_type !== 'all') {
@@ -838,6 +957,7 @@ exports.createQuestion = async (req, res) => {
       main_module_id,
       topic_id,
       subcategory,
+      category,
       level_id,
       level_name,
       college_id,
@@ -918,6 +1038,7 @@ exports.createQuestion = async (req, res) => {
       main_module_id: main_module_id || null,
       topic_id: topic_id || '',
       subcategory: subcategory || topic_id || 'general',
+      category: category ? String(category).trim() : '',
       level_id: level_id ? parseInt(level_id, 10) : 1,
       level_name: level_name || `Level ${level_id || 1}`,
       college_id: resolvedCollegeId,
@@ -986,6 +1107,7 @@ const prepareBulkQuestionDocs = (body = {}) => {
     main_module_id,
     topic_id,
     subcategory,
+    category,
     level_id,
     level_name,
     college_id,
@@ -1056,6 +1178,8 @@ const prepareBulkQuestionDocs = (body = {}) => {
       rowIsGlobal = true;
     }
 
+    const resolvedLvlId = q.level_id ? parseInt(q.level_id, 10) : (level_id ? parseInt(level_id, 10) : 1);
+
     docsToInsert.push({
       _rowIdx: q.idx ?? idx + 1,
       doc: {
@@ -1064,8 +1188,9 @@ const prepareBulkQuestionDocs = (body = {}) => {
         main_module_id: main_module_id || q.main_module_id || null,
         topic_id: topic_id || q.topic_id || '',
         subcategory: subcategory || q.subcategory || topic_id || 'general',
-        level_id: q.level_id ? parseInt(q.level_id, 10) : (level_id ? parseInt(level_id, 10) : 1),
-        level_name: q.level_name || level_name || `Level ${level_id || 1}`,
+        category: String(q.category || category || '').trim(),
+        level_id: resolvedLvlId,
+        level_name: q.level_name || level_name || `Level ${resolvedLvlId}`,
         college_id: rowCollegeId,
         college_ids: rowCollegeIds,
         college_name: rowCollegeName,
@@ -1274,6 +1399,7 @@ exports.updateQuestion = async (req, res) => {
       conversion_type,
       topic_id,
       subcategory,
+      category,
       code_stub,
       expected_output,
       college_id,
@@ -1304,6 +1430,7 @@ exports.updateQuestion = async (req, res) => {
     if (conversion_type) question.conversion_type = conversion_type;
     if (topic_id) question.topic_id = topic_id;
     if (subcategory) question.subcategory = subcategory;
+    if (category !== undefined) question.category = String(category).trim();
     if (code_stub !== undefined) question.code_stub = code_stub;
     if (expected_output !== undefined) question.expected_output = expected_output;
 

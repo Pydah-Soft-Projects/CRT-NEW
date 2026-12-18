@@ -38,7 +38,8 @@ import {
   School,
   Building2,
   Globe,
-  Settings
+  Settings,
+  Tag
 } from 'lucide-react';
 import SkeletonLoader from '../../components/common/SkeletonLoader';
 import MultiSelectDropdown from '../../components/common/MultiSelectDropdown';
@@ -49,6 +50,7 @@ import {
   getCrtModules,
   createCrtModule,
   updateCrtModule,
+  updateCrtModuleLevels,
   deleteCrtModule,
   createCrtTopic,
   updateCrtTopic,
@@ -257,9 +259,18 @@ export default function CRTUpload() {
   const [selectedModuleId, setSelectedModuleId] = useState('');
   const [selectedTopicId, setSelectedTopicId] = useState('');
   const [selectedLevel, setSelectedLevel] = useState('all');
+  const [selectedCategory, setSelectedCategory] = useState('all');
   const [activeCenterTab, setActiveCenterTab] = useState('questions'); // 'levels', 'questions', 'analytics'
   const [typeFilter, setTypeFilter] = useState('all');
   const [levelDropdownFilter, setLevelDropdownFilter] = useState('all');
+  const [importCategory, setImportCategory] = useState('');
+  const [importLevel, setImportLevel] = useState(1);
+  const [importTopicId, setImportTopicId] = useState('');
+  const [newLevelForm, setNewLevelForm] = useState({ name: '', description: '' });
+  const [isAddingLevel, setIsAddingLevel] = useState(false);
+  const [editingLevelNum, setEditingLevelNum] = useState(null);
+  const [editLevelDraft, setEditLevelDraft] = useState({ name: '', description: '' });
+  const [levelCategoryInputs, setLevelCategoryInputs] = useState({});
 
   // College Scope Filtering & Options (multi-selection, empty = All Colleges)
   const [colleges, setColleges] = useState([]);
@@ -350,6 +361,7 @@ export default function CRTUpload() {
     audio_script: '',
     time_limit_seconds: 30,
     level_id: 1,
+    category: '',
     college_id: null,
     college_ids: [],
     college_name: '',
@@ -382,8 +394,10 @@ export default function CRTUpload() {
     description: '',
     icon: 'BookOpen',
     color: 'indigo',
-    module_type: 'mcq'
+    module_type: 'mcq',
+    levels: DEFAULT_LEVEL_PRESETS.map(l => ({ ...l, categories: [] }))
   });
+  const [moduleModalCategoryInputs, setModuleModalCategoryInputs] = useState({});
 
   const [isTopicModalOpen, setIsTopicModalOpen] = useState(false);
   const [editingTopic, setEditingTopic] = useState(null);
@@ -482,6 +496,7 @@ export default function CRTUpload() {
         setSelectedTopicId('');
       }
       setSelectedLevel('all');
+      setSelectedCategory('all');
       setCurrentPage(1);
       setSelectedQuestionIds([]);
     }
@@ -500,6 +515,7 @@ export default function CRTUpload() {
         module_id: currentModule.code || currentModule._id,
         topic_id: currentTopic._id || currentTopic.code,
         level_id: selectedLevel !== 'all' ? selectedLevel : (levelDropdownFilter !== 'all' ? levelDropdownFilter : undefined),
+        category: selectedCategory !== 'all' ? selectedCategory : undefined,
         conversion_type: typeFilter !== 'all' ? typeFilter : undefined,
         limit: 150
       };
@@ -520,13 +536,13 @@ export default function CRTUpload() {
     } finally {
       setQuestionsLoading(false);
     }
-  }, [currentModule, currentTopic, selectedLevel, levelDropdownFilter, typeFilter, selectedCollegeFilters, includeGlobalWithCollege]);
+  }, [currentModule, currentTopic, selectedLevel, selectedCategory, levelDropdownFilter, typeFilter, selectedCollegeFilters, includeGlobalWithCollege]);
 
   useEffect(() => {
     if (currentModule && currentTopic) {
       loadQuestions();
     }
-  }, [currentModule, currentTopic, selectedLevel, levelDropdownFilter, typeFilter, selectedCollegeFilters, includeGlobalWithCollege, loadQuestions]);
+  }, [currentModule, currentTopic, selectedLevel, selectedCategory, levelDropdownFilter, typeFilter, selectedCollegeFilters, includeGlobalWithCollege, loadQuestions]);
 
   // Filter questions by global search or center question search
   const displayedQuestions = useMemo(() => {
@@ -614,6 +630,7 @@ export default function CRTUpload() {
       audio_script: '',
       time_limit_seconds: 30,
       level_id: defaultLevel,
+      category: selectedCategory !== 'all' ? selectedCategory : '',
       college_ids: initialCollegeIds,
       college_id: initialCollegeIds[0] ? Number(initialCollegeIds[0]) : null,
       college_name: initialColName,
@@ -657,6 +674,7 @@ export default function CRTUpload() {
       audio_script: q.audio_script || '',
       time_limit_seconds: q.time_limit_seconds || 30,
       level_id: q.level_id || 1,
+      category: q.category || '',
       college_ids: qCollegeIds,
       college_id: qCollegeIds[0] ? Number(qCollegeIds[0]) : null,
       college_name: q.college_name || colName,
@@ -866,11 +884,11 @@ export default function CRTUpload() {
     const lvlNum = selectedLevel !== 'all' ? selectedLevel : 1;
     const colVal = selectedCollegeFilters.length > 0 ? selectedCollegeFilters.join(';') : '';
     const csvContent =
-      'question,conversion_type,question_type,audio_script,reference_text,option_a,option_b,option_c,option_d,correct_answer,explanation,level,college_id\n' +
-      `"A pipe can fill a tank in 6 hours. Another pipe empties it in 8 hours. Time taken together?","none","mcq","","","18 hrs","24 hrs","12 hrs","30 hrs","24 hrs","Net work = 1/6 - 1/8 = 1/24. Time = 24 hours.",${lvlNum},"${colVal}"\n` +
-      `"Listen to the announcement and identify the room number.","text_to_audio","text_to_audio","Attention passengers. The orientation session has been moved to Conference Room 302 on the third floor.","","Room 203","Room 302","Room 320","Room 402","Room 302","Text-to-Audio (TTS): System plays synthesized voice.",${lvlNum},"${colVal}"\n` +
-      `"Read the following sentence aloud clearly into the microphone.","audio_to_text","audio_to_text","","Traffic congestion has become a major challenge for modern urban cities worldwide.","","","","","Traffic congestion has become a major challenge for modern urban cities worldwide.","Audio-to-Text (STT / Versant): Candidate speaks, AI evaluates pronunciation.",${lvlNum},"${colVal}"\n` +
-      `"Listen and repeat the sentence exactly as you hear it.","both","both","Please leave your visitor badge at the reception desk before departing.","Please leave your visitor badge at the reception desk before departing.","","","","","Please leave your visitor badge at the reception desk before departing.","Dual Voice AI: System speaks TTS, candidate repeats via mic.",${lvlNum},"${colVal}"`;
+      'question,conversion_type,question_type,audio_script,reference_text,option_a,option_b,option_c,option_d,correct_answer,explanation,level,category,college_id\n' +
+      `"A pipe can fill a tank in 6 hours. Another pipe empties it in 8 hours. Time taken together?","none","mcq","","","18 hrs","24 hrs","12 hrs","30 hrs","24 hrs","Net work = 1/6 - 1/8 = 1/24. Time = 24 hours.",${lvlNum},"Google","${colVal}"\n` +
+      `"Listen to the announcement and identify the room number.","text_to_audio","text_to_audio","Attention passengers. The orientation session has been moved to Conference Room 302 on the third floor.","","Room 203","Room 302","Room 320","Room 402","Room 302","Text-to-Audio (TTS): System plays synthesized voice.",${lvlNum},"Microsoft","${colVal}"\n` +
+      `"Read the following sentence aloud clearly into the microphone.","audio_to_text","audio_to_text","","Traffic congestion has become a major challenge for modern urban cities worldwide.","","","","","Traffic congestion has become a major challenge for modern urban cities worldwide.","Audio-to-Text (STT / Versant): Candidate speaks, AI evaluates pronunciation.",${lvlNum},"","${colVal}"\n` +
+      `"Listen and repeat the sentence exactly as you hear it.","both","both","Please leave your visitor badge at the reception desk before departing.","Please leave your visitor badge at the reception desk before departing.","","","","","Please leave your visitor badge at the reception desk before departing.","Dual Voice AI: System speaks TTS, candidate repeats via mic.",${lvlNum},"","${colVal}"`;
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -922,8 +940,14 @@ export default function CRTUpload() {
     return { total, newCount, duplicateCount, alreadyExistsCount, duplicateInFileCount };
   }, [parsedImportRows]);
 
+  const importTopicObj = useMemo(() => {
+    const topics = currentModule?.topics || [];
+    return topics.find(t => String(t._id) === String(importTopicId)) || currentTopic || topics[0] || null;
+  }, [currentModule, currentTopic, importTopicId]);
+
   const runImportDuplicateValidation = useCallback(async (rows, scopeList, notify = false) => {
-    if (!Array.isArray(rows) || rows.length === 0 || !currentModule || !currentTopic) {
+    const targetTopic = importTopicObj || currentTopic;
+    if (!Array.isArray(rows) || rows.length === 0 || !currentModule || !targetTopic) {
       return rows;
     }
 
@@ -931,7 +955,7 @@ export default function CRTUpload() {
       .map(Number)
       .filter(n => !isNaN(n) && n > 0);
     const isGlobal = parsedColIds.length === 0;
-    const checkKey = `${currentModule._id}::${currentTopic._id}::${parsedColIds.slice().sort((a, b) => a - b).join(',')}::${rows.length}::${rows.map(r => r.idx).join(',')}`;
+    const checkKey = `${currentModule._id}::${targetTopic._id}::${parsedColIds.slice().sort((a, b) => a - b).join(',')}::${rows.length}::${rows.map(r => r.idx).join(',')}`;
     lastImportCheckKeyRef.current = checkKey;
 
     try {
@@ -939,9 +963,9 @@ export default function CRTUpload() {
       const res = await checkCrtDuplicateQuestions({
         module_id: currentModule.code,
         main_module_id: currentModule._id,
-        topic_id: currentTopic._id,
-        subcategory: currentTopic.code || currentTopic.name,
-        level_id: selectedLevel !== 'all' ? parseInt(selectedLevel, 10) : 1,
+        topic_id: targetTopic._id,
+        subcategory: targetTopic.code || targetTopic.name,
+        level_id: parseInt(importLevel, 10) || (selectedLevel !== 'all' ? parseInt(selectedLevel, 10) : 1),
         college_ids: parsedColIds,
         college_id: parsedColIds[0] || null,
         is_global: isGlobal,
@@ -1006,7 +1030,7 @@ export default function CRTUpload() {
     } finally {
       setIsCheckingDuplicates(false);
     }
-  }, [currentModule, currentTopic, selectedLevel, questions]);
+  }, [currentModule, currentTopic, importTopicObj, importLevel, selectedLevel, questions]);
 
   useEffect(() => {
     if (!isImportModalOpen || parsedImportRows.length === 0 || !currentModule || !currentTopic) return;
@@ -1019,8 +1043,26 @@ export default function CRTUpload() {
     }
   }, [isImportModalOpen, importCollegeScopes, currentModule, currentTopic, parsedImportRows, runImportDuplicateValidation]);
 
+  const handleOpenImportModal = () => {
+    const defaultLvl = selectedLevel !== 'all'
+      ? parseInt(selectedLevel, 10)
+      : (currentModule?.levels?.[0]?.level || currentTopic?.levels?.[0]?.level || 1);
+    setParsedImportRows([]);
+    setImportFileName('');
+    lastImportCheckKeyRef.current = '';
+    setImportTopicId(currentTopic?._id || currentModule?.topics?.[0]?._id || '');
+    setImportLevel(defaultLvl);
+    setImportCategory(selectedCategory !== 'all' ? selectedCategory : '');
+    setImportCollegeScopes(selectedCollegeFilters.length > 0 ? [...selectedCollegeFilters] : []);
+    setIsImportModalOpen(true);
+  };
+
   const processParsedImport = (rows) => {
-    const activeLvl = selectedLevel !== 'all' ? parseInt(selectedLevel, 10) : 1;
+    const activeLvl = isImportModalOpen
+      ? (parseInt(importLevel, 10) || 1)
+      : (selectedLevel !== 'all'
+        ? parseInt(selectedLevel, 10)
+        : (currentModule?.levels?.[0]?.level || currentTopic?.levels?.[0]?.level || 1));
     const parsed = [];
 
     rows.forEach((r, idx) => {
@@ -1050,6 +1092,15 @@ export default function CRTUpload() {
       const rawCol = r.college_id || r.college || r['College ID'] || '';
       const rowColId = (rawCol && rawCol !== 'all' && rawCol !== 'global') ? Number(rawCol) : null;
 
+      // If a specific level tab is active in the UI, default to that level unless overridden in modal;
+      // otherwise parse level from Excel column (supports 2, "Level 2", "L2", etc.)
+      const rawRowLvl = r.level ?? r.Level ?? r.level_id ?? r['Level ID'] ?? r['level_id'];
+      const rowLvlMatch = rawRowLvl !== undefined && rawRowLvl !== null && String(rawRowLvl).trim() !== ''
+        ? String(rawRowLvl).match(/\d+/)
+        : null;
+      const parsedRowLvl = rowLvlMatch ? parseInt(rowLvlMatch[0], 10) : null;
+      const finalRowLvl = (isImportModalOpen || selectedLevel !== 'all') ? activeLvl : (parsedRowLvl || activeLvl);
+
       parsed.push({
         idx: idx + 1,
         text: String(qText).trim(),
@@ -1060,7 +1111,8 @@ export default function CRTUpload() {
         reference_text: String(refText).trim(),
         audio_script: String(script).trim(),
         explanation: String(r.explanation || '').trim(),
-        level_id: r.level ? parseInt(r.level, 10) : activeLvl,
+        level_id: finalRowLvl,
+        category: String(r.category || r.Category || (isImportModalOpen ? importCategory : '') || '').trim(),
         college_id: rowColId,
         isDuplicate: false,
         duplicateReason: null
@@ -1068,10 +1120,16 @@ export default function CRTUpload() {
     });
 
     if (parsed.length > 0) {
-      const initialScopes = selectedCollegeFilters.length > 0 ? [...selectedCollegeFilters] : [];
+      const initialScopes = isImportModalOpen
+        ? [...importCollegeScopes]
+        : (selectedCollegeFilters.length > 0 ? [...selectedCollegeFilters] : []);
       setParsedImportRows(parsed);
-      setImportCollegeScopes(initialScopes);
-      setIsImportModalOpen(true);
+      if (!isImportModalOpen) {
+        setImportCollegeScopes(initialScopes);
+        setImportCategory(selectedCategory !== 'all' ? selectedCategory : '');
+        setImportLevel(activeLvl);
+        setIsImportModalOpen(true);
+      }
       runImportDuplicateValidation(parsed, initialScopes, true);
     } else {
       toast.error('No valid question rows found in file');
@@ -1079,7 +1137,8 @@ export default function CRTUpload() {
   };
 
   const handleConfirmImport = async () => {
-    if (!currentModule || !currentTopic) {
+    const targetTopic = importTopicObj || currentTopic;
+    if (!currentModule || !targetTopic) {
       toast.error('Please select a main module and topic first');
       return;
     }
@@ -1108,9 +1167,10 @@ export default function CRTUpload() {
       const payload = {
         module_id: currentModule.code,
         main_module_id: currentModule._id,
-        topic_id: currentTopic._id,
-        subcategory: currentTopic.code || currentTopic.name,
-        level_id: selectedLevel !== 'all' ? parseInt(selectedLevel, 10) : 1,
+        topic_id: targetTopic._id,
+        subcategory: targetTopic.code || targetTopic.name,
+        level_id: parseInt(importLevel, 10) || (selectedLevel !== 'all' ? parseInt(selectedLevel, 10) : 1),
+        category: importCategory ? importCategory.trim() : '',
         college_ids: parsedColIds,
         college_id: parsedColIds[0] || null,
         college_name: isGlobal ? 'All Colleges' : colName,
@@ -1220,7 +1280,10 @@ export default function CRTUpload() {
         description: mod.description || '',
         icon: mod.icon || 'BookOpen',
         color: mod.color || 'indigo',
-        module_type: mod.module_type || 'mcq'
+        module_type: mod.module_type || 'mcq',
+        levels: mod.levels && mod.levels.length > 0
+          ? mod.levels.map(l => ({ ...l, categories: Array.isArray(l.categories) ? l.categories : [] }))
+          : DEFAULT_LEVEL_PRESETS.map(l => ({ ...l, categories: [] }))
       });
     } else {
       setEditingModule(null);
@@ -1230,15 +1293,20 @@ export default function CRTUpload() {
         description: '',
         icon: 'BookOpen',
         color: 'indigo',
-        module_type: 'mcq'
+        module_type: 'mcq',
+        levels: DEFAULT_LEVEL_PRESETS.map(l => ({ ...l, categories: [] }))
       });
     }
+    setModuleModalCategoryInputs({});
     setIsModuleModalOpen(true);
   };
 
   const handleSaveModule = async (e) => {
     e.preventDefault();
     if (!moduleForm.name.trim()) return toast.error('Module name is required');
+    if (!moduleForm.levels || moduleForm.levels.length === 0) {
+      return toast.error('At least one level is required for the module');
+    }
     try {
       if (editingModule) {
         await updateCrtModule(editingModule._id, moduleForm);
@@ -1275,33 +1343,53 @@ export default function CRTUpload() {
         name: topic.name || '',
         code: topic.code || '',
         description: topic.description || '',
-        levels: topic.levels && topic.levels.length > 0 ? topic.levels : DEFAULT_LEVEL_PRESETS.slice(0, 3)
+        levels: topic.levels && topic.levels.length > 0
+          ? topic.levels.map(l => ({ ...l, categories: Array.isArray(l.categories) ? l.categories : [] }))
+          : DEFAULT_LEVEL_PRESETS.map(l => ({ ...l, categories: [] }))
       });
     } else {
       setEditingTopic(null);
+      const moduleLevels = currentModule?.levels && currentModule.levels.length > 0
+        ? currentModule.levels.map(l => ({ ...l, categories: Array.isArray(l.categories) ? l.categories : [] }))
+        : DEFAULT_LEVEL_PRESETS.map(l => ({ ...l, categories: [] }));
       setTopicForm({
         name: '',
         code: '',
         description: '',
-        levels: DEFAULT_LEVEL_PRESETS.slice(0, 3)
+        levels: moduleLevels
       });
     }
     setIsTopicModalOpen(true);
   };
 
+  // Save updated levels/categories globally for the selected module (applies dynamically to all topics)
+  const handleSaveTopicLevels = async (updatedLevels, successMsg = 'Module levels updated for all topics!') => {
+    if (!currentModule) return;
+    try {
+      await updateCrtModuleLevels(currentModule._id, updatedLevels);
+      toast.success(successMsg);
+      await fetchStructure(true);
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Failed to update levels');
+    }
+  };
+
   const handleSaveTopic = async (e) => {
     e.preventDefault();
     if (!topicForm.name.trim()) return toast.error('Topic name is required');
-    if (!topicForm.levels || topicForm.levels.length === 0) {
-      return toast.error('Select at least one difficulty level');
-    }
+
+    const payload = {
+      name: topicForm.name,
+      code: topicForm.code,
+      description: topicForm.description
+    };
 
     try {
       if (editingTopic) {
-        await updateCrtTopic(currentModule._id, editingTopic._id, topicForm);
+        await updateCrtTopic(currentModule._id, editingTopic._id, payload);
         toast.success(`Topic '${topicForm.name}' updated!`);
       } else {
-        const res = await createCrtTopic(currentModule._id, topicForm);
+        const res = await createCrtTopic(currentModule._id, payload);
         toast.success(`Topic '${topicForm.name}' created!`);
         if (res?.data?.data?._id) setSelectedTopicId(String(res.data.data._id));
       }
@@ -1652,6 +1740,7 @@ export default function CRTUpload() {
                     onClick={() => {
                       setSelectedTopicId(String(topic._id));
                       setSelectedLevel('all');
+      setSelectedCategory('all');
                       setCurrentPage(1);
                     }}
                     className={`flex items-center justify-between px-2.5 py-2 rounded-lg text-xs cursor-pointer transition-all ${
@@ -1762,10 +1851,304 @@ export default function CRTUpload() {
             </button>
           </div>
 
+          {activeCenterTab === 'levels' ? (
+            /* ======================================================= */
+            /* LEVELS & CATEGORIES MANAGER TAB                         */
+            /* ======================================================= */
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                <div>
+                  <h4 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider">
+                    Global Module Levels &amp; Categories ({currentModule?.name})
+                  </h4>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Levels and categories here are shared dynamically across all topics in <strong>{currentModule?.name}</strong> without affecting existing question mappings.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const existingLevels = currentTopic?.levels || [];
+                    const maxLvl = existingLevels.reduce((max, l) => Math.max(max, Number(l.level) || 0), 0);
+                    const nextNum = maxLvl + 1;
+                    setNewLevelForm({ name: `Level ${nextNum}`, description: '' });
+                    setIsAddingLevel(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-2xs shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Level</span>
+                </button>
+              </div>
+
+              {isAddingLevel && (
+                <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2.5">
+                  <div className="text-xs font-bold text-blue-900">Add New Difficulty Level</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      value={newLevelForm.name}
+                      onChange={(e) => setNewLevelForm({ ...newLevelForm, name: e.target.value })}
+                      placeholder="Level name (e.g. Level 6 (Architect))"
+                      className="px-3 py-2 bg-white border border-blue-200 rounded-lg text-xs font-semibold focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={newLevelForm.description}
+                      onChange={(e) => setNewLevelForm({ ...newLevelForm, description: e.target.value })}
+                      placeholder="Short description..."
+                      className="px-3 py-2 bg-white border border-blue-200 rounded-lg text-xs focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsAddingLevel(false)}
+                      className="px-3 py-1.5 bg-white border border-slate-200 text-slate-600 rounded-lg text-xs font-semibold"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const existingLevels = currentTopic?.levels || [];
+                        const maxLvl = existingLevels.reduce((max, l) => Math.max(max, Number(l.level) || 0), 0);
+                        const nextNum = maxLvl + 1;
+                        const updated = [
+                          ...existingLevels,
+                          {
+                            level: nextNum,
+                            name: newLevelForm.name.trim() || `Level ${nextNum}`,
+                            description: newLevelForm.description.trim(),
+                            categories: []
+                          }
+                        ].sort((a, b) => a.level - b.level);
+                        await handleSaveTopicLevels(updated, `Level ${nextNum} added!`);
+                        setIsAddingLevel(false);
+                      }}
+                      className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold"
+                    >
+                      Save Level
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-3">
+                {(currentTopic?.levels || []).map((lvl) => {
+                  const isEditingThis = editingLevelNum === lvl.level;
+                  const catInput = levelCategoryInputs[lvl.level] || '';
+                  const categories = Array.isArray(lvl.categories) ? lvl.categories : [];
+                  return (
+                    <div key={lvl.level} className="p-4 bg-white border border-slate-200 rounded-xl space-y-3 shadow-2xs">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        {isEditingThis ? (
+                          <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2 mr-2">
+                            <input
+                              type="text"
+                              value={editLevelDraft.name}
+                              onChange={(e) => setEditLevelDraft({ ...editLevelDraft, name: e.target.value })}
+                              className="px-2.5 py-1.5 bg-slate-50 border border-blue-300 rounded-lg text-xs font-bold"
+                            />
+                            <input
+                              type="text"
+                              value={editLevelDraft.description}
+                              onChange={(e) => setEditLevelDraft({ ...editLevelDraft, description: e.target.value })}
+                              placeholder="Description..."
+                              className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+                            />
+                          </div>
+                        ) : (
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-extrabold">
+                                L{lvl.level}
+                              </span>
+                              <span className="text-sm font-bold text-slate-900">{lvl.name}</span>
+                              <span className="text-[11px] text-slate-500 font-semibold">
+                                ({lvl.question_count || 0} questions)
+                              </span>
+                            </div>
+                            {lvl.description && (
+                              <p className="text-xs text-slate-500 mt-0.5">{lvl.description}</p>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isEditingThis ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const updated = (currentTopic?.levels || []).map(l =>
+                                    l.level === lvl.level
+                                      ? { ...l, name: editLevelDraft.name.trim() || l.name, description: editLevelDraft.description.trim() }
+                                      : l
+                                  );
+                                  await handleSaveTopicLevels(updated, `Level ${lvl.level} updated!`);
+                                  setEditingLevelNum(null);
+                                }}
+                                className="px-2.5 py-1 bg-blue-600 text-white rounded-lg text-xs font-bold"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingLevelNum(null)}
+                                className="px-2.5 py-1 bg-slate-100 text-slate-600 rounded-lg text-xs font-semibold"
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingLevelNum(lvl.level);
+                                  setEditLevelDraft({ name: lvl.name || '', description: lvl.description || '' });
+                                }}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50"
+                                title="Edit Level"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              {(currentTopic?.levels || []).length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (!window.confirm(`Remove Level ${lvl.level} (${lvl.name})?`)) return;
+                                    const updated = (currentTopic?.levels || []).filter(l => l.level !== lvl.level);
+                                    await handleSaveTopicLevels(updated, `Level ${lvl.level} removed`);
+                                  }}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                                  title="Delete Level"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Categories inside this level */}
+                      <div className="pt-2 border-t border-slate-100 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider flex items-center gap-1">
+                            <Tag className="w-3 h-3 text-indigo-500" />
+                            Categories in Level {lvl.level}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {categories.length === 0 ? (
+                            <span className="text-[11px] text-slate-400 italic">No categories yet (e.g. Google, Microsoft)</span>
+                          ) : (
+                            categories.map((cat) => {
+                              const catCount = lvl.category_counts?.[cat.name] || 0;
+                              return (
+                                <span
+                                  key={cat.code || cat.name}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedLevel(lvl.level);
+                                      setSelectedCategory(cat.name);
+                                      setActiveCenterTab('questions');
+                                      setCurrentPage(1);
+                                    }}
+                                    className="hover:underline flex items-center gap-1"
+                                    title="View questions in this category"
+                                  >
+                                    <span>{cat.name}</span>
+                                    <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-white text-indigo-600 font-bold">
+                                      {catCount}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const updated = (currentTopic?.levels || []).map(l =>
+                                        l.level === lvl.level
+                                          ? { ...l, categories: (l.categories || []).filter(c => c.name !== cat.name) }
+                                          : l
+                                      );
+                                      await handleSaveTopicLevels(updated, `Category '${cat.name}' removed`);
+                                    }}
+                                    className="text-indigo-400 hover:text-rose-600"
+                                    title="Remove category"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </span>
+                              );
+                            })
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2 pt-1">
+                          <input
+                            type="text"
+                            value={catInput}
+                            onChange={(e) => setLevelCategoryInputs(prev => ({ ...prev, [lvl.level]: e.target.value }))}
+                            onKeyDown={async (e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                const name = catInput.trim();
+                                if (!name) return;
+                                if (categories.some(c => c.name.toLowerCase() === name.toLowerCase())) {
+                                  return toast.error('Category already exists in this level');
+                                }
+                                const updated = (currentTopic?.levels || []).map(l =>
+                                  l.level === lvl.level
+                                    ? { ...l, categories: [...(l.categories || []), { name }] }
+                                    : l
+                                );
+                                await handleSaveTopicLevels(updated, `Category '${name}' added!`);
+                                setLevelCategoryInputs(prev => ({ ...prev, [lvl.level]: '' }));
+                              }
+                            }}
+                            placeholder="Add category (e.g. Google, Microsoft)..."
+                            className="flex-1 max-w-xs px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:bg-white focus:border-indigo-400"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const name = catInput.trim();
+                              if (!name) return;
+                              if (categories.some(c => c.name.toLowerCase() === name.toLowerCase())) {
+                                return toast.error('Category already exists in this level');
+                              }
+                              const updated = (currentTopic?.levels || []).map(l =>
+                                l.level === lvl.level
+                                  ? { ...l, categories: [...(l.categories || []), { name }] }
+                                  : l
+                              );
+                              await handleSaveTopicLevels(updated, `Category '${name}' added!`);
+                              setLevelCategoryInputs(prev => ({ ...prev, [lvl.level]: '' }));
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add Category</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+          <>
           {/* Dynamic Difficulty Level Filter Pills */}
           <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={() => { setSelectedLevel('all'); setCurrentPage(1); }}
+              onClick={() => { setSelectedLevel('all'); setSelectedCategory('all'); setCurrentPage(1); }}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
                 selectedLevel === 'all'
                   ? 'bg-blue-600 text-white shadow-2xs'
@@ -1785,14 +2168,14 @@ export default function CRTUpload() {
               return (
                 <button
                   key={lvl.level}
-                  onClick={() => { setSelectedLevel(lvl.level); setCurrentPage(1); }}
+                  onClick={() => { setSelectedLevel(lvl.level); setSelectedCategory('all'); setCurrentPage(1); }}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
                     isLvlActive
                       ? 'bg-blue-600 text-white shadow-2xs'
                       : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
                   }`}
                 >
-                  <span>Level {lvl.level}</span>
+                  <span>{lvl.name || `Level ${lvl.level}`}</span>
                   <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${
                     isLvlActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
                   }`}>
@@ -1802,6 +2185,59 @@ export default function CRTUpload() {
               );
             })}
           </div>
+
+          {/* Category Filter Pills (shown when categories exist for the selected level or topic) */}
+          {(() => {
+            const activeLevelObj = selectedLevel !== 'all'
+              ? (currentTopic?.levels || []).find(l => String(l.level) === String(selectedLevel))
+              : null;
+            const catList = activeLevelObj
+              ? (activeLevelObj.categories || [])
+              : Array.from(
+                  new Map(
+                    (currentTopic?.levels || [])
+                      .flatMap(l => l.categories || [])
+                      .map(c => [c.name, c])
+                  ).values()
+                );
+            if (catList.length === 0) return null;
+            return (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mr-1 flex items-center gap-1">
+                  <Tag className="w-3 h-3 text-indigo-500" />
+                  Category:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => { setSelectedCategory('all'); setCurrentPage(1); }}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all ${
+                    selectedCategory === 'all'
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                  }`}
+                >
+                  All Categories
+                </button>
+                {catList.map(cat => (
+                  <button
+                    key={cat.code || cat.name}
+                    type="button"
+                    onClick={() => { setSelectedCategory(cat.name); setCurrentPage(1); }}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all ${
+                      selectedCategory === cat.name
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                    }`}
+                  >
+                    {cat.name}
+                    {activeLevelObj?.category_counts?.[cat.name] !== undefined && (
+                      <span className="ml-1 opacity-80">({activeLevelObj.category_counts[cat.name]})</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
 
           {/* Search, Type Filter, College Scope, Template & Add Question Row */}
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -1884,16 +2320,14 @@ export default function CRTUpload() {
                 <span>Download Template</span>
               </button>
 
-              <label className="inline-flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 px-3 py-1.5 rounded-lg text-xs font-semibold shadow-2xs cursor-pointer transition-colors">
+              <button
+                type="button"
+                onClick={handleOpenImportModal}
+                className="inline-flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 px-3 py-1.5 rounded-lg text-xs font-semibold shadow-2xs cursor-pointer transition-colors"
+              >
                 <Upload className="w-3.5 h-3.5 text-emerald-600" />
                 <span>Upload CSV/Excel</span>
-                <input
-                  type="file"
-                  accept=".csv,.xlsx,.xls"
-                  onChange={handleFileSelect}
-                  className="hidden"
-                />
-              </label>
+              </button>
 
               {/* Quick Paste Sentences (Speaking & Versant) */}
               <button
@@ -2024,8 +2458,14 @@ export default function CRTUpload() {
                         <td className="p-3">
                           {renderTypeBadge(q.conversion_type, q.question_type)}
                         </td>
-                        <td className="p-3 font-medium max-w-sm truncate text-slate-900" title={q.text}>
-                          {q.text}
+                        <td className="p-3 font-medium max-w-sm text-slate-900" title={q.text}>
+                          <div className="truncate">{q.text}</div>
+                          {q.category && (
+                            <span className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                              <Tag className="w-2.5 h-2.5" />
+                              {q.category}
+                            </span>
+                          )}
                         </td>
                         <td className="p-3">
                           {renderCollegeBadge(q)}
@@ -2126,6 +2566,8 @@ export default function CRTUpload() {
               </button>
             </div>
           </div>
+          </>
+          )}
 
         </div>
 
@@ -2435,6 +2877,57 @@ export default function CRTUpload() {
                     </select>
                   </div>
 
+                  {/* Category / Source Tag */}
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                      Category / Source Tag (Optional)
+                    </label>
+                    {(() => {
+                      const lvlObj = (currentTopic?.levels || []).find(l => Number(l.level) === Number(drawerForm.level_id));
+                      const cats = Array.isArray(lvlObj?.categories) ? lvlObj.categories : [];
+                      return (
+                        <div className="space-y-2">
+                          {cats.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setDrawerForm({ ...drawerForm, category: '' })}
+                                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all ${
+                                  !drawerForm.category
+                                    ? 'bg-slate-800 text-white border-slate-800'
+                                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                                }`}
+                              >
+                                None
+                              </button>
+                              {cats.map(c => (
+                                <button
+                                  key={c.code || c.name}
+                                  type="button"
+                                  onClick={() => setDrawerForm({ ...drawerForm, category: c.name })}
+                                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all ${
+                                    drawerForm.category === c.name
+                                      ? 'bg-indigo-600 text-white border-indigo-600'
+                                      : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                                  }`}
+                                >
+                                  {c.name}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          <input
+                            type="text"
+                            value={drawerForm.category || ''}
+                            onChange={(e) => setDrawerForm({ ...drawerForm, category: e.target.value })}
+                            placeholder={cats.length > 0 ? 'Or type custom category (e.g. Google)...' : 'e.g. Google, Microsoft (optional)'}
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:bg-white"
+                          />
+                        </div>
+                      );
+                    })()}
+                  </div>
+
                   <div>
                     <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
                       Candidate Duration / Limit
@@ -2573,6 +3066,104 @@ export default function CRTUpload() {
                     allLabel="All Colleges (Global Question Bank)"
                     placeholder="Select colleges..."
                   />
+                </div>
+              </div>
+
+              {/* Target Topic, Level & Category Selection */}
+              <div className="bg-indigo-50/50 p-3 rounded-xl border border-indigo-100 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-indigo-900 mb-1">
+                    Target Topic *
+                  </label>
+                  <select
+                    value={importTopicObj?._id || ''}
+                    onChange={(e) => {
+                      setImportTopicId(e.target.value);
+                      lastImportCheckKeyRef.current = '';
+                      if (parsedImportRows.length > 0) {
+                        setTimeout(() => runImportDuplicateValidation(parsedImportRows, importCollegeScopes, false), 0);
+                      }
+                    }}
+                    className="w-full px-3 py-1.5 bg-white border border-indigo-200 rounded-lg text-xs font-semibold focus:outline-none"
+                  >
+                    {(currentModule?.topics || []).map(t => (
+                      <option key={t._id} value={t._id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-indigo-900 mb-1">
+                    Target Difficulty Level
+                  </label>
+                  <select
+                    value={importLevel}
+                    onChange={(e) => {
+                      const newLvl = parseInt(e.target.value, 10) || 1;
+                      setImportLevel(newLvl);
+                      setParsedImportRows(prev => prev.map(row => ({ ...row, level_id: newLvl })));
+                    }}
+                    className="w-full px-3 py-1.5 bg-white border border-indigo-200 rounded-lg text-xs font-semibold focus:outline-none"
+                  >
+                    {(currentModule?.levels || currentTopic?.levels || []).map(lvl => (
+                      <option key={lvl.level} value={lvl.level}>
+                        Level {lvl.level} - {lvl.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-indigo-900 flex items-center gap-1 mb-1">
+                    <Tag className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Category (Optional)</span>
+                  </label>
+                  {(() => {
+                    const lvlObj = (currentModule?.levels || currentTopic?.levels || []).find(
+                      l => Number(l.level) === Number(importLevel)
+                    );
+                    const cats = Array.isArray(lvlObj?.categories) ? lvlObj.categories : [];
+                    return (
+                      <div className="space-y-1.5">
+                        {cats.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setImportCategory('')}
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                !importCategory
+                                  ? 'bg-slate-800 text-white border-slate-800'
+                                  : 'bg-white text-slate-600 border-slate-200'
+                              }`}
+                            >
+                              Use File / None
+                            </button>
+                            {cats.map(c => (
+                              <button
+                                key={c.code || c.name}
+                                type="button"
+                                onClick={() => setImportCategory(c.name)}
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                  importCategory === c.name
+                                    ? 'bg-indigo-600 text-white border-indigo-600'
+                                    : 'bg-white text-indigo-700 border-indigo-200'
+                                }`}
+                              >
+                                {c.name}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <input
+                          type="text"
+                          value={importCategory}
+                          onChange={(e) => setImportCategory(e.target.value)}
+                          placeholder={cats.length > 0 ? 'Or type custom category...' : 'e.g. Google, Microsoft (leave blank if in file)'}
+                          className="w-full px-3 py-1.5 bg-white border border-indigo-200 rounded-lg text-xs font-semibold focus:outline-none"
+                        />
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -2788,6 +3379,57 @@ export default function CRTUpload() {
                     </select>
                   </div>
 
+                  {/* Category / Source Tag */}
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                      Category / Source Tag (Optional)
+                    </label>
+                    {(() => {
+                      const lvlObj = (currentTopic?.levels || []).find(l => Number(l.level) === Number(drawerForm.level_id));
+                      const cats = Array.isArray(lvlObj?.categories) ? lvlObj.categories : [];
+                      return (
+                        <div className="space-y-2">
+                          {cats.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setDrawerForm({ ...drawerForm, category: '' })}
+                                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all ${
+                                  !drawerForm.category
+                                    ? 'bg-slate-800 text-white border-slate-800'
+                                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                                }`}
+                              >
+                                None
+                              </button>
+                              {cats.map(c => (
+                                <button
+                                  key={c.code || c.name}
+                                  type="button"
+                                  onClick={() => setDrawerForm({ ...drawerForm, category: c.name })}
+                                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all ${
+                                    drawerForm.category === c.name
+                                      ? 'bg-indigo-600 text-white border-indigo-600'
+                                      : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                                  }`}
+                                >
+                                  {c.name}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          <input
+                            type="text"
+                            value={drawerForm.category || ''}
+                            onChange={(e) => setDrawerForm({ ...drawerForm, category: e.target.value })}
+                            placeholder={cats.length > 0 ? 'Or type custom category (e.g. Google)...' : 'e.g. Google, Microsoft (optional)'}
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:bg-white"
+                          />
+                        </div>
+                      );
+                    })()}
+                  </div>
+
                   <div>
                     <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
                       Speaking Time Limit *
@@ -2881,7 +3523,7 @@ export default function CRTUpload() {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white rounded-2xl max-w-xl w-full p-6 border border-slate-200 shadow-xl space-y-4"
+              className="bg-white rounded-2xl max-w-4xl w-full p-6 border border-slate-200 shadow-xl space-y-4 max-h-[92vh] overflow-y-auto"
             >
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div>
@@ -2997,6 +3639,175 @@ export default function CRTUpload() {
                   />
                 </div>
 
+                {/* Global Module Levels & Categories Configuration */}
+                <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-extrabold text-blue-950 uppercase tracking-wider">
+                        Module Levels &amp; Categories *
+                      </div>
+                      <p className="text-[11px] text-blue-800/80">
+                        Levels and categories configured here apply dynamically to all topics in this module without affecting existing question mappings.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const existing = moduleForm.levels || [];
+                        const maxLvl = existing.reduce((max, l) => Math.max(max, Number(l.level) || 0), 0);
+                        const nextNum = maxLvl + 1;
+                        setModuleForm({
+                          ...moduleForm,
+                          levels: [
+                            ...existing,
+                            { level: nextNum, name: `Level ${nextNum}`, description: '', categories: [] }
+                          ]
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Level</span>
+                    </button>
+                  </div>
+
+                  {DEFAULT_LEVEL_PRESETS.some(p => !(moduleForm.levels || []).some(l => Number(l.level) === p.level)) && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-semibold text-blue-800">Quick add preset:</span>
+                      {DEFAULT_LEVEL_PRESETS.filter(p => !(moduleForm.levels || []).some(l => Number(l.level) === p.level)).map(p => (
+                        <button
+                          key={p.level}
+                          type="button"
+                          onClick={() => {
+                            const updated = [...(moduleForm.levels || []), { ...p, categories: [] }].sort((a, b) => a.level - b.level);
+                            setModuleForm({ ...moduleForm, levels: updated });
+                          }}
+                          className="px-2 py-0.5 rounded bg-white border border-blue-200 text-[10px] font-bold text-blue-700 hover:bg-blue-100"
+                        >
+                          + L{p.level}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pr-1">
+                    {(moduleForm.levels || []).map((lvl, idx) => {
+                      const cats = Array.isArray(lvl.categories) ? lvl.categories : [];
+                      const catDraft = moduleModalCategoryInputs[lvl.level] || '';
+                      return (
+                        <div key={lvl.level} className="p-3 bg-white rounded-xl border border-blue-200 space-y-2">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-extrabold shrink-0">
+                              L{lvl.level}
+                            </span>
+                            <input
+                              type="text"
+                              value={lvl.name}
+                              onChange={(e) => {
+                                const updated = [...moduleForm.levels];
+                                updated[idx] = { ...updated[idx], name: e.target.value };
+                                setModuleForm({ ...moduleForm, levels: updated });
+                              }}
+                              placeholder={`Level ${lvl.level} Name`}
+                              className="flex-1 min-w-0 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold focus:outline-none focus:bg-white"
+                            />
+                            {(moduleForm.levels || []).length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setModuleForm({
+                                    ...moduleForm,
+                                    levels: moduleForm.levels.filter((_, i) => i !== idx)
+                                  });
+                                }}
+                                className="p-1 text-slate-400 hover:text-rose-600 shrink-0"
+                                title="Remove level"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                          <input
+                            type="text"
+                            value={lvl.description || ''}
+                            onChange={(e) => {
+                              const updated = [...moduleForm.levels];
+                              updated[idx] = { ...updated[idx], description: e.target.value };
+                              setModuleForm({ ...moduleForm, levels: updated });
+                            }}
+                            placeholder="Level description (optional)..."
+                            className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[11px] focus:outline-none focus:bg-white"
+                          />
+
+                          {/* Categories inside this level */}
+                          <div className="pt-1.5 border-t border-slate-100 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1">
+                              {cats.map(cat => (
+                                <span
+                                  key={cat.code || cat.name}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                >
+                                  <span>{cat.name}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const updated = [...moduleForm.levels];
+                                      updated[idx] = {
+                                        ...updated[idx],
+                                        categories: cats.filter(c => c.name !== cat.name)
+                                      };
+                                      setModuleForm({ ...moduleForm, levels: updated });
+                                    }}
+                                    className="text-indigo-400 hover:text-rose-600"
+                                  >
+                                    <X className="w-2.5 h-2.5" />
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={catDraft}
+                                onChange={(e) => setModuleModalCategoryInputs(prev => ({ ...prev, [lvl.level]: e.target.value }))}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    const val = catDraft.trim();
+                                    if (!val) return;
+                                    if (cats.some(c => c.name.toLowerCase() === val.toLowerCase())) return;
+                                    const updated = [...moduleForm.levels];
+                                    updated[idx] = { ...updated[idx], categories: [...cats, { name: val }] };
+                                    setModuleForm({ ...moduleForm, levels: updated });
+                                    setModuleModalCategoryInputs(prev => ({ ...prev, [lvl.level]: '' }));
+                                  }
+                                }}
+                                placeholder="Add category (e.g. Google, Microsoft)..."
+                                className="flex-1 min-w-0 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[11px] focus:outline-none focus:bg-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const val = catDraft.trim();
+                                  if (!val) return;
+                                  if (cats.some(c => c.name.toLowerCase() === val.toLowerCase())) return;
+                                  const updated = [...moduleForm.levels];
+                                  updated[idx] = { ...updated[idx], categories: [...cats, { name: val }] };
+                                  setModuleForm({ ...moduleForm, levels: updated });
+                                  setModuleModalCategoryInputs(prev => ({ ...prev, [lvl.level]: '' }));
+                                }}
+                                className="px-2 py-1 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg text-[10px] font-bold hover:bg-indigo-100 shrink-0"
+                              >
+                                + Cat
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                   <button type="button" onClick={() => setIsModuleModalOpen(false)} className="px-4 py-2 border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold">
                     Cancel
@@ -3025,7 +3836,7 @@ export default function CRTUpload() {
             >
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-base font-extrabold text-slate-900">
-                  {editingTopic ? 'Edit Topic & Levels' : 'Add Topic with Levels'}
+                  {editingTopic ? 'Edit Topic' : 'Add Topic'}
                 </h3>
                 <button onClick={() => setIsTopicModalOpen(false)} className="p-1 rounded-lg text-slate-400 hover:text-slate-700">
                   <X className="w-4 h-4" />
@@ -3055,38 +3866,8 @@ export default function CRTUpload() {
                   />
                 </div>
 
-                {/* Level selection prompt */}
-                <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2">
-                  <div className="text-xs font-bold text-blue-900 uppercase">Select Available Difficulty Levels *</div>
-                  <div className="space-y-1.5">
-                    {DEFAULT_LEVEL_PRESETS.map(preset => {
-                      const isSelected = (topicForm.levels || []).some(l => l.level === preset.level);
-                      return (
-                        <div
-                          key={preset.level}
-                          onClick={() => {
-                            const exists = (topicForm.levels || []).some(l => l.level === preset.level);
-                            if (exists) {
-                              if (topicForm.levels.length <= 1) return toast.error('Topic must have at least 1 level');
-                              setTopicForm({ ...topicForm, levels: topicForm.levels.filter(l => l.level !== preset.level) });
-                            } else {
-                              const updated = [...topicForm.levels, preset].sort((a, b) => a.level - b.level);
-                              setTopicForm({ ...topicForm, levels: updated });
-                            }
-                          }}
-                          className={`flex items-center justify-between p-2 rounded-lg border text-xs cursor-pointer ${
-                            isSelected ? 'bg-white border-blue-300 font-bold text-blue-900 shadow-2xs' : 'bg-white/60 border-slate-200 opacity-60'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2">
-                            <input type="checkbox" checked={isSelected} readOnly className="rounded text-blue-600 pointer-events-none" />
-                            <span>{preset.name}</span>
-                          </div>
-                          <span className="text-[10px] text-slate-400">L{preset.level}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
+                <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-xl text-[11px] text-blue-900 font-medium">
+                  Levels &amp; categories are inherited automatically from <strong>{currentModule?.name}</strong>. You can add or edit levels in the module settings or the Levels tab.
                 </div>
 
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">

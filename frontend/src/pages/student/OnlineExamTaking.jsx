@@ -1171,6 +1171,13 @@ const OnlineExamTaking = () => {
                 transition={{ duration: 0.6, delay: 0.3 }}
               >
                 <fieldset disabled={autoSubmitted} style={{ opacity: autoSubmitted ? 0.6 : 1 }}>
+                  {currentQuestion?.category && (
+                    <div className="mb-2 flex items-center gap-1.5">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        {currentQuestion.category}
+                      </span>
+                    </div>
+                  )}
                   <motion.h3
                     className="text-sm sm:text-lg font-bold mb-3 sm:mb-5 text-slate-800 leading-snug"
                     initial={{ opacity: 0, y: 10 }}

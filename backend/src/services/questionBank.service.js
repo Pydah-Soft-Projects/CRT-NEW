@@ -41,12 +41,17 @@ class QuestionBankService {
       resolvedModule = 'versant';
     }
 
-    const targetCount = Math.min(Math.max(parseInt(count, 10) || 25, 1), 100);
+    const targetCount = Math.min(Math.max(parseInt(count, 10) || 25, 1), 200);
     const parsedLevel = level ? parseInt(level, 10) : null;
     const rawCollegeId = options.college_id ?? options.collegeId;
     const targetCollegeId = (rawCollegeId !== undefined && rawCollegeId !== null && rawCollegeId !== '' && rawCollegeId !== 'all')
       ? Number(rawCollegeId)
       : null;
+    const categorySelections = Array.isArray(options.categorySelections) ? options.categorySelections : [];
+    const selectedCategories = Array.isArray(options.categories)
+      ? options.categories.map(c => String(c || '').trim()).filter(Boolean)
+      : [];
+    const singleCategory = options.category ? String(options.category).trim() : '';
 
     let questionsFromDb = [];
     try {
@@ -96,46 +101,97 @@ class QuestionBankService {
         ? { $and: [{ $or: orConditions }, { level_id: parsedLevel }] }
         : { $or: orConditions };
 
-      // 1. If college ID provided, try college-specific questions first
-      if (targetCollegeId !== null && !isNaN(targetCollegeId)) {
-        const collegeConstraint = {
-          $or: [
-            { college_id: targetCollegeId },
-            { college_ids: targetCollegeId }
-          ]
-        };
-
-        const collegeQuestions = await runQuery(topicQuery, collegeConstraint);
-        if (collegeQuestions && collegeQuestions.length > 0) {
-          questionsFromDb = [...collegeQuestions];
-        }
-
-        // If we don't have enough questions for this college, top up with global questions
-        if (questionsFromDb.length < targetCount) {
-          const globalConstraint = {
+      // Helper to fetch questions for a specific category filter (or no category filter)
+      const fetchForQuery = async (baseQuery) => {
+        let fetched = [];
+        if (targetCollegeId !== null && !isNaN(targetCollegeId)) {
+          const collegeConstraint = {
             $or: [
-              { is_global: true },
-              { college_id: null },
-              { college_ids: { $size: 0 } }
+              { college_id: targetCollegeId },
+              { college_ids: targetCollegeId }
             ]
           };
-          const globalQuestions = await runQuery(topicQuery, globalConstraint);
-          const existingIds = new Set(questionsFromDb.map(q => String(q._id)));
-          for (const gq of (globalQuestions || [])) {
-            if (!existingIds.has(String(gq._id))) {
-              questionsFromDb.push(gq);
-              existingIds.add(String(gq._id));
-              if (questionsFromDb.length >= targetCount * 2) break;
+          const collegeQuestions = await runQuery(baseQuery, collegeConstraint);
+          if (collegeQuestions && collegeQuestions.length > 0) {
+            fetched = [...collegeQuestions];
+          }
+          if (fetched.length < targetCount) {
+            const globalConstraint = {
+              $or: [
+                { is_global: true },
+                { college_id: null },
+                { college_ids: { $size: 0 } }
+              ]
+            };
+            const globalQuestions = await runQuery(baseQuery, globalConstraint);
+            const existingIds = new Set(fetched.map(q => String(q._id)));
+            for (const gq of (globalQuestions || [])) {
+              if (!existingIds.has(String(gq._id))) {
+                fetched.push(gq);
+                existingIds.add(String(gq._id));
+                if (fetched.length >= targetCount * 2) break;
+              }
+            }
+          }
+        } else {
+          fetched = await Question.find(baseQuery).lean();
+        }
+        return fetched;
+      };
+
+      // If specific categorySelections are provided (e.g. [{ category: 'Google', count: 10 }, { category: 'Microsoft', count: 10 }])
+      if (categorySelections.length > 0) {
+        const seenIds = new Set();
+        for (const sel of categorySelections) {
+          const catName = String(sel.category || sel.name || '').trim();
+          const catCount = Math.max(parseInt(sel.count, 10) || 0, 0);
+          if (!catName || catCount <= 0) continue;
+          const escapedCat = catName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const catQuery = {
+            $and: [
+              topicQuery,
+              { category: new RegExp(`^${escapedCat}$`, 'i') }
+            ]
+          };
+          const catDocs = await fetchForQuery(catQuery);
+          const shuffled = shuffleArray(catDocs);
+          let added = 0;
+          for (const doc of shuffled) {
+            const idStr = String(doc._id);
+            if (!seenIds.has(idStr)) {
+              seenIds.add(idStr);
+              questionsFromDb.push(doc);
+              added += 1;
+              if (added >= catCount) break;
             }
           }
         }
+      } else if (selectedCategories.length > 0) {
+        const categoryRegexes = selectedCategories.map(
+          c => new RegExp(`^${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')
+        );
+        const multiCatQuery = {
+          $and: [
+            topicQuery,
+            { category: { $in: categoryRegexes } }
+          ]
+        };
+        questionsFromDb = await fetchForQuery(multiCatQuery);
       } else {
-        // No specific college constraint: fetch normally
-        questionsFromDb = await Question.find(topicQuery).lean();
+        const effectiveQuery = singleCategory && singleCategory !== 'all'
+          ? {
+              $and: [
+                topicQuery,
+                { category: new RegExp(`^${singleCategory.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }
+              ]
+            }
+          : topicQuery;
+
+        questionsFromDb = await fetchForQuery(effectiveQuery);
       }
 
-      // If no questions found for that specific level, search without level constraint
-      if ((!questionsFromDb || questionsFromDb.length === 0) && parsedLevel) {
+      // If no questions found for that specific level (and no category selection was requested), search without level constraint
+      if ((!questionsFromDb || questionsFromDb.length === 0) && parsedLevel && categorySelections.length === 0 && selectedCategories.length === 0 && !singleCategory) {
         if (targetCollegeId !== null && !isNaN(targetCollegeId)) {
           const collegeConstraint = {
             $or: [
@@ -153,8 +209,8 @@ class QuestionBankService {
         }
       }
 
-      // If still no questions found by exact subcategory, fallback to module level
-      if ((!questionsFromDb || questionsFromDb.length === 0) && resolvedModule) {
+      // If still no questions found by exact subcategory (and no category selection), fallback to module level
+      if ((!questionsFromDb || questionsFromDb.length === 0) && resolvedModule && categorySelections.length === 0 && selectedCategories.length === 0 && !singleCategory) {
         const fallbackQuery = parsedLevel
           ? { module_id: new RegExp(`^${resolvedModule}`, 'i'), level_id: parsedLevel }
           : { module_id: new RegExp(`^${resolvedModule}`, 'i') };
@@ -208,6 +264,7 @@ class QuestionBankService {
         module_id: q.module_id || resolvedModule.toUpperCase(),
         subcategory: q.subcategory || resolvedTopic,
         topic_id: q.topic_id || q.subcategory || resolvedTopic,
+        category: q.category || '',
         level_id: q.level_id || parsedLevel || 1,
         level_name: q.level_name || `Level ${q.level_id || parsedLevel || 1}`,
         explanation: q.explanation || q.expected_output || '',

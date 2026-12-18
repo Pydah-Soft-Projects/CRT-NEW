@@ -517,6 +517,19 @@ exports.getAutoPracticeQuestions = async (req, res) => {
       if (studentDoc?.college_id) studentCollegeId = studentDoc.college_id;
     }
 
+    const category = req.query.category || '';
+    const categories = typeof req.query.categories === 'string' && req.query.categories.trim()
+      ? req.query.categories.split(',').map(c => c.trim()).filter(Boolean)
+      : [];
+    let categorySelections = [];
+    if (typeof req.query.categorySelections === 'string' && req.query.categorySelections.trim()) {
+      try {
+        categorySelections = JSON.parse(req.query.categorySelections);
+      } catch (e) {
+        categorySelections = [];
+      }
+    }
+
     const questions = await questionBankService.getAutoPracticeQuestions(
       moduleType,
       topic,
@@ -524,7 +537,7 @@ exports.getAutoPracticeQuestions = async (req, res) => {
       level,
       usedIds,
       testNumber,
-      { college_id: studentCollegeId }
+      { college_id: studentCollegeId, category, categories, categorySelections }
     );
 
     return res.json({

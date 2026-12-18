@@ -34,7 +34,8 @@ import {
   Link as LinkIcon,
   Share2,
   Loader2,
-  Pencil
+  Pencil,
+  Tag
 } from 'lucide-react';
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
@@ -46,7 +47,8 @@ import {
   updateTest,
   deleteTest,
   getAutoPracticeQuestions,
-  getStudentCount
+  getStudentCount,
+  getCrtModules
 } from '../../services/api';
 import api from '../../services/api';
 
@@ -986,6 +988,11 @@ function CreateTestInlineWizard({ onClose, onTestCreated }) {
   // STEP 2 STATE: Questions
   const [questions, setQuestions] = useState([]);
   const [isLoadingBank, setIsLoadingBank] = useState(false);
+  const [crtModules, setCrtModules] = useState([]);
+  const [bankTopicId, setBankTopicId] = useState('');
+  const [bankLevel, setBankLevel] = useState('all');
+  const [bankCount, setBankCount] = useState(25);
+  const [categoryCounts, setCategoryCounts] = useState({}); // { Google: { selected: true, count: 10 } }
   const [showManualForm, setShowManualForm] = useState(false);
   const [manualQText, setManualQText] = useState('');
   const [manualOptions, setManualOptions] = useState(['', '', '', '']);
@@ -1155,18 +1162,89 @@ function CreateTestInlineWizard({ onClose, onTestCreated }) {
     setTitle(`${moduleId} ${topicObj?.name || newTopic} Assessment`);
   };
 
-  // Auto-pull 25 questions from Question Bank
+  // Load dynamic CRT modules, topics, levels & categories
+  useEffect(() => {
+    let mounted = true;
+    async function loadCrtStructure() {
+      try {
+        const res = await getCrtModules();
+        const mods = res?.data?.data || [];
+        if (mounted && Array.isArray(mods) && mods.length > 0) {
+          setCrtModules(mods);
+        }
+      } catch (err) {
+        console.warn('Could not load dynamic CRT modules:', err);
+      }
+    }
+    loadCrtStructure();
+    return () => { mounted = false; };
+  }, []);
+
+  // Flatten all CRT topics for easy lookup in Question Bank selector
+  const allCrtTopics = useMemo(() => {
+    return crtModules.flatMap(m =>
+      (m.topics || []).map(t => ({
+        ...t,
+        moduleCode: m.code,
+        moduleName: m.name
+      }))
+    );
+  }, [crtModules]);
+
+  // Auto-match bankTopicId when Step 1 subcategory changes
+  useEffect(() => {
+    if (allCrtTopics.length === 0) return;
+    const matched = allCrtTopics.find(
+      t => t.code === subcategory || t.moduleCode === subcategory || t._id === subcategory
+    ) || allCrtTopics[0];
+    if (matched && !bankTopicId) {
+      setBankTopicId(matched._id);
+      if (matched.levels && matched.levels.length > 0) {
+        setBankLevel(String(matched.levels[0].level));
+      }
+    }
+  }, [allCrtTopics, subcategory, bankTopicId]);
+
+  const activeBankTopic = useMemo(() => {
+    return allCrtTopics.find(t => t._id === bankTopicId) || allCrtTopics[0] || null;
+  }, [allCrtTopics, bankTopicId]);
+
+  const activeBankLevelObj = useMemo(() => {
+    if (!activeBankTopic || bankLevel === 'all') return null;
+    return (activeBankTopic.levels || []).find(l => String(l.level) === String(bankLevel)) || null;
+  }, [activeBankTopic, bankLevel]);
+
+  // Auto-pull questions from Question Bank (supports Level + Category counts)
   const handleAutoPullBank = async () => {
     try {
       setIsLoadingBank(true);
       const targetColId = selectedColleges.length > 0 ? selectedColleges[0] : null;
-      const res = await getAutoPracticeQuestions(moduleId, subcategory, 25, null, 1, [], targetColId);
-      const bankQuestions = res?.data?.questions || [];
+      const targetTopic = activeBankTopic ? (activeBankTopic.code || activeBankTopic._id) : subcategory;
+      const targetMod = activeBankTopic ? activeBankTopic.moduleCode : moduleId;
+      const targetLvl = bankLevel !== 'all' ? parseInt(bankLevel, 10) : null;
+
+      const selectedCategories = Object.entries(categoryCounts)
+        .filter(([, cfg]) => cfg?.selected)
+        .map(([catName]) => catName);
+
+      const totalRequested = parseInt(bankCount, 10) || 25;
+
+      const res = await getAutoPracticeQuestions(
+        targetMod,
+        targetTopic,
+        totalRequested,
+        targetLvl,
+        1,
+        [],
+        targetColId,
+        selectedCategories.length > 0 ? { categories: selectedCategories } : {}
+      );
+      const bankQuestions = res?.data?.data?.questions || res?.data?.questions || [];
       if (bankQuestions.length > 0) {
         setQuestions(bankQuestions);
         toast.success(`Loaded ${bankQuestions.length} questions from Question Bank!`);
       } else {
-        toast.error('No questions available for this topic in Question Bank');
+        toast.error('No questions available for the selected topic/level/categories in Question Bank');
       }
     } catch (err) {
       toast.error('Failed to pull questions from bank');
@@ -1430,6 +1508,7 @@ function CreateTestInlineWizard({ onClose, onTestCreated }) {
         description: description.trim(),
         module_id: moduleId,
         subcategory: subcategory,
+        level_id: bankLevel !== 'all' ? parseInt(bankLevel, 10) : 1,
         duration: parseInt(duration, 10) || 30,
         startDateTime: parseSafeDate(startDateTime) || new Date(),
         endDateTime: parseSafeDate(endDateTime) || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
@@ -1831,6 +1910,132 @@ function CreateTestInlineWizard({ onClose, onTestCreated }) {
             animate={{ opacity: 1, x: 0 }}
             className="space-y-6"
           >
+            {/* Dynamic Question Bank Selector (Topic, Level & Categories) */}
+            {allCrtTopics.length > 0 && (
+              <div className="bg-indigo-50/60 p-4 rounded-2xl border border-indigo-100 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-extrabold text-indigo-950 uppercase tracking-wider flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-indigo-600" />
+                      Question Bank Filter (Level &amp; Categories)
+                    </h4>
+                    <p className="text-[11px] text-indigo-700/80">
+                      Choose topic, difficulty level, and category counts (e.g. 10 from Google, 10 from Microsoft).
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Bank Topic</label>
+                    <select
+                      value={activeBankTopic?._id || ''}
+                      onChange={(e) => {
+                        const t = allCrtTopics.find(x => x._id === e.target.value);
+                        setBankTopicId(e.target.value);
+                        setCategoryCounts({});
+                        if (t?.levels?.length > 0) {
+                          setBankLevel(String(t.levels[0].level));
+                        } else {
+                          setBankLevel('all');
+                        }
+                      }}
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none"
+                    >
+                      {allCrtTopics.map(t => (
+                        <option key={t._id} value={t._id}>
+                          {t.moduleName} — {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Difficulty Level</label>
+                    <select
+                      value={bankLevel}
+                      onChange={(e) => {
+                        setBankLevel(e.target.value);
+                        setCategoryCounts({});
+                      }}
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none"
+                    >
+                      <option value="all">All Levels</option>
+                      {(activeBankTopic?.levels || []).map(lvl => (
+                        <option key={lvl.level} value={String(lvl.level)}>
+                          {lvl.name || `Level ${lvl.level}`} ({lvl.question_count || 0} Qs)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                      Question Count to Pull
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="200"
+                      value={bankCount}
+                      onChange={(e) => setBankCount(Math.max(1, parseInt(e.target.value, 10) || 25))}
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Categories inside selected level */}
+                {(() => {
+                  const cats = activeBankLevelObj
+                    ? (activeBankLevelObj.categories || [])
+                    : Array.from(
+                        new Map(
+                          (activeBankTopic?.levels || [])
+                            .flatMap(l => l.categories || [])
+                            .map(c => [c.name, c])
+                        ).values()
+                      );
+                  if (cats.length === 0) return null;
+                  return (
+                    <div className="pt-2 border-t border-indigo-100/80 space-y-2">
+                      <div className="text-[11px] font-bold text-indigo-900 flex items-center gap-1">
+                        <Tag className="w-3 h-3 text-indigo-600" />
+                        <span>Select Categories (questions pulled randomly from selected):</span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {cats.map(cat => {
+                          const cfg = categoryCounts[cat.name] || { selected: false };
+                          return (
+                            <label
+                              key={cat.code || cat.name}
+                              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs cursor-pointer font-bold transition-all ${
+                                cfg.selected
+                                  ? 'bg-white border-indigo-400 text-indigo-900 shadow-2xs ring-1 ring-indigo-200'
+                                  : 'bg-white/70 border-slate-200 text-slate-800'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={Boolean(cfg.selected)}
+                                onChange={(e) => {
+                                  setCategoryCounts(prev => ({
+                                    ...prev,
+                                    [cat.name]: { selected: e.target.checked }
+                                  }));
+                                }}
+                                className="rounded text-indigo-600"
+                              />
+                              <span>{cat.name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
             {/* Question Add Action Bar */}
             <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 flex flex-col md:flex-row items-center justify-between gap-4">
               <div className="flex items-center gap-2">
@@ -2126,6 +2331,12 @@ function CreateTestInlineWizard({ onClose, onTestCreated }) {
                             <p className="text-sm font-semibold text-slate-900 leading-snug">
                               {q.text || q.question}
                             </p>
+                            {q.category && (
+                              <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1">
+                                <Tag className="w-2.5 h-2.5" />
+                                <span>{q.category}</span>
+                              </span>
+                            )}
                             {(q.question_type === 'audio_to_text' || (!q.options?.length && q.reference_text) || isSpeaking) && (
                               <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 flex items-center gap-1">
                                 <Mic className="w-3 h-3" /> Speaking

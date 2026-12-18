@@ -235,8 +235,13 @@ const PracticeModuleTaking = () => {
                 ? 'max-w-6xl' 
                 : 'max-w-md justify-center'
             }`}>
-              <div className="text-center mb-3 sm:mb-6 text-xs sm:text-sm font-semibold text-gray-500">
-                Question {currentQuestionIndex + 1} of {questions.length}
+              <div className="text-center mb-3 sm:mb-6 text-xs sm:text-sm font-semibold text-gray-500 flex items-center justify-center gap-2 flex-wrap">
+                <span>Question {currentQuestionIndex + 1} of {questions.length}</span>
+                {currentQuestion?.category && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                    {currentQuestion.category}
+                  </span>
+                )}
               </div>
               <div className={isCompilerQuestion ? 'text-left' : 'text-center'}>
                 {currentQuestion.question_type === 'audio' && currentQuestion.audio_url && (

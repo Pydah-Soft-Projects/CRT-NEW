@@ -394,7 +394,7 @@ export const deleteTest = async (testId) => {
   return api.delete(`/test-management/tests/${testId}`);
 };
 
-export const getAutoPracticeQuestions = async (module, topic, count = 25, level = null, testNumber = 1, excludeIds = [], collegeId = null) => {
+export const getAutoPracticeQuestions = async (module, topic, count = 25, level = null, testNumber = 1, excludeIds = [], collegeId = null, extraParams = {}) => {
   return api.get('/student/auto-practice-questions', {
     params: {
       module,
@@ -403,7 +403,14 @@ export const getAutoPracticeQuestions = async (module, topic, count = 25, level 
       level,
       test_number: testNumber,
       exclude_ids: Array.isArray(excludeIds) && excludeIds.length ? excludeIds.join(',') : undefined,
-      college_id: collegeId || undefined
+      college_id: collegeId || undefined,
+      category: extraParams?.category || undefined,
+      categories: Array.isArray(extraParams?.categories) && extraParams.categories.length > 0
+        ? extraParams.categories.join(',')
+        : undefined,
+      categorySelections: Array.isArray(extraParams?.categorySelections) && extraParams.categorySelections.length > 0
+        ? JSON.stringify(extraParams.categorySelections)
+        : undefined
     }
   });
 };
@@ -542,6 +549,10 @@ export const createCrtModule = async (data) => {
 
 export const updateCrtModule = async (id, data) => {
   return api.put(`/crt/modules/${id}`, data);
+};
+
+export const updateCrtModuleLevels = async (id, levels) => {
+  return api.put(`/crt/modules/${id}/levels`, { levels });
 };
 
 export const deleteCrtModule = async (id) => {

@@ -8,6 +8,7 @@ const questionSchema = new mongoose.Schema({
   level_id: { type: Number, default: 1 },
   level_name: { type: String, default: 'Level 1' },
   subcategory: { type: String, default: 'general' },
+  category: { type: String, default: '', trim: true },
   // College Scope fields
   college_id: { type: Number, default: null, index: true },
   college_name: { type: String, default: '' },
