@@ -184,6 +184,7 @@ const getScopedResults = async (req, testType) => {
         student_name: student?.name || 'Student',
         student_email: student?.email || '',
         roll_number: student?.roll_number || '',
+        branch_name: student?.branch_name || '',
         batch_name: student?.batch_name || '',
         module_name: result.module_id,
         score: result.percentage ?? result.score ?? 0

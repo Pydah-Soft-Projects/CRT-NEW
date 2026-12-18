@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { exportTestResultsExcel } from '../../utils/styledExcelExport';
 import { 
     BarChart3, 
     Users, 
@@ -543,112 +544,120 @@ const TestDetailsView = ({
                             )}
                         </div>
                     ) : (
-                        <table className="w-full">
-                            <thead className="bg-gray-50 border-b border-gray-200">
+                        <table className="w-full min-w-[960px] border-collapse">
+                            <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10">
                                 <tr>
-                                    <th className="px-6 py-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                        Student Name
+                                    <th className="px-4 py-3.5 text-left text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                                        Student
                                     </th>
-                                    <th className="px-6 py-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-4 py-3.5 text-left text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                                         Email
                                     </th>
-                                    <th className="px-6 py-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-4 py-3.5 text-left text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                                         Campus
                                     </th>
-                                    <th className="px-6 py-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-4 py-3.5 text-left text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                                         Course
                                     </th>
-                                    <th className="px-6 py-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-4 py-3.5 text-left text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                                        Branch
+                                    </th>
+                                    <th className="px-4 py-3.5 text-left text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                                         Batch
                                     </th>
-                                    <th className="px-6 py-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                        Total Questions
+                                    <th className="px-4 py-3.5 text-center text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                                        Questions
                                     </th>
-                                    <th className="px-6 py-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                        Correct Answers
+                                    <th className="px-4 py-3.5 text-center text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                                        Correct
                                     </th>
-                                    <th className="px-6 py-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-4 py-3.5 text-center text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                                         Score
                                     </th>
-                                    <th className="px-6 py-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                        Attempts
-                                    </th>
-                                    <th className="px-6 py-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <th className="px-4 py-3.5 text-center text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                                         Latest Attempt
                                     </th>
                                 </tr>
                             </thead>
-                            <tbody className="bg-white divide-y divide-gray-200">
+                            <tbody className="bg-white divide-y divide-slate-100">
                                 {paginatedAttempts.map((student, studentIndex) => (
                                     <motion.tr
                                         key={student.student_id}
                                         initial={{ opacity: 0, x: -20 }}
                                         animate={{ opacity: 1, x: 0 }}
-                                        transition={{ delay: studentIndex * 0.05 }}
-                                        className={`hover:bg-gray-50 ${student.has_attempted ? 'cursor-pointer' : 'cursor-default'}`}
+                                        transition={{ delay: studentIndex * 0.03 }}
+                                        className={`hover:bg-slate-50/80 transition-colors ${student.has_attempted ? 'cursor-pointer' : 'cursor-default'}`}
                                         onClick={() => student.has_attempted && onStudentClick(student.student_id, test.test_id)}
                                     >
-                                        <td className="px-6 py-4 whitespace-nowrap">
-                                            <div className="flex items-center">
+                                        <td className="px-4 py-3.5 whitespace-nowrap">
+                                            <div className="flex items-center gap-3">
                                                 {student.has_attempted ? (
-                                                    <div className="w-10 h-10 bg-gradient-to-br from-green-500 to-emerald-600 rounded-full flex items-center justify-center text-white font-semibold mr-3">
+                                                    <div className="w-9 h-9 bg-gradient-to-br from-emerald-500 to-teal-600 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0">
                                                         {student.student_name?.charAt(0)?.toUpperCase() || 'S'}
                                                     </div>
                                                 ) : (
-                                                    <div className="w-10 h-10 bg-gradient-to-br from-gray-400 to-gray-500 rounded-full flex items-center justify-center text-white font-semibold mr-3">
+                                                    <div className="w-9 h-9 bg-slate-200 rounded-full flex items-center justify-center text-slate-600 text-xs font-bold shrink-0">
                                                         {student.student_name?.charAt(0)?.toUpperCase() || 'S'}
                                                     </div>
                                                 )}
-                                                <div className="flex flex-col">
-                                                    <div className="text-sm font-medium text-gray-900">
+                                                <div className="min-w-0">
+                                                    <div className="text-sm font-semibold text-slate-900 truncate">
                                                         {student.student_name}
                                                     </div>
-                                                    <div className={`text-xs px-2 py-1 rounded-full inline-block w-fit ${
+                                                    <span className={`mt-0.5 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                                         student.has_attempted 
-                                                            ? 'bg-green-100 text-green-800' 
-                                                            : 'bg-red-100 text-red-800'
+                                                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
+                                                            : 'bg-rose-50 text-rose-700 border border-rose-200'
                                                     }`}>
                                                         {student.has_attempted ? 'Attempted' : 'Not Attempted'}
-                                                    </div>
+                                                    </span>
                                                 </div>
                                             </div>
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                                            {student.student_email || 'N/A'}
+                                        <td className="px-4 py-3.5 whitespace-nowrap text-xs sm:text-sm text-slate-600">
+                                            {student.student_email || '—'}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                                            {student.campus_name || 'N/A'}
+                                        <td className="px-4 py-3.5 whitespace-nowrap text-xs sm:text-sm text-slate-800 font-medium">
+                                            {student.campus_name || '—'}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                                            {student.course_name || 'N/A'}
+                                        <td className="px-4 py-3.5 whitespace-nowrap text-xs sm:text-sm text-slate-700">
+                                            {student.course_name || '—'}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                                            {student.batch_name || 'N/A'}
+                                        <td className="px-4 py-3.5 whitespace-nowrap">
+                                            {student.branch_name ? (
+                                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                                    {student.branch_name}
+                                                </span>
+                                            ) : (
+                                                <span className="text-xs text-slate-400">—</span>
+                                            )}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                                            {student.has_attempted ? student.total_questions : '-'}
+                                        <td className="px-4 py-3.5 whitespace-nowrap text-xs sm:text-sm text-slate-700">
+                                            {student.batch_name || '—'}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                                            {student.has_attempted ? student.correct_answers : '-'}
+                                        <td className="px-4 py-3.5 whitespace-nowrap text-center text-xs sm:text-sm font-medium text-slate-700 tabular-nums">
+                                            {student.has_attempted ? student.total_questions : '—'}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap">
+                                        <td className="px-4 py-3.5 whitespace-nowrap text-center text-xs sm:text-sm font-medium text-slate-700 tabular-nums">
+                                            {student.has_attempted ? student.correct_answers : '—'}
+                                        </td>
+                                        <td className="px-4 py-3.5 whitespace-nowrap text-center tabular-nums">
                                             {student.has_attempted ? (
-                                                <span className={`text-sm font-semibold ${
-                                                    student.highest_score >= 50 ? 'text-green-600' : 'text-red-600'
+                                                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${
+                                                    student.highest_score >= 50
+                                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                        : 'bg-rose-50 text-rose-700 border-rose-200'
                                                 }`}>
                                                     {student.highest_score?.toFixed(1)}%
                                                 </span>
                                             ) : (
-                                                <span className="text-sm text-gray-400">-</span>
+                                                <span className="text-sm text-slate-400">—</span>
                                             )}
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                                            {student.has_attempted ? student.attempts : '-'}
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                                        <td className="px-4 py-3.5 whitespace-nowrap text-center text-xs sm:text-sm text-slate-500">
                                             {student.has_attempted && student.latest_attempt_date
                                                 ? new Date(student.latest_attempt_date).toLocaleDateString()
-                                                : '-'}
+                                                : '—'}
                                         </td>
                                     </motion.tr>
                                 ))}
@@ -1001,11 +1010,11 @@ const CourseReports = () => {
                     'Roll Number': student.roll_number || 'N/A',
                     'Campus': student.campus_name || 'N/A',
                     'Course': student.course_name || 'N/A',
+                    'Branch': student.branch_name || 'N/A',
                     'Batch': student.batch_name || 'N/A',
                     'Total Questions': student.total_questions || 0,
                     'Correct Answers': student.correct_answers || 0,
                     'Score': student.has_attempted ? `${student.highest_score?.toFixed(1) || 0}%` : 'Not Attempted',
-                    'Attempts': student.attempts || 0,
                     'Latest Attempt': student.latest_attempt_date ? new Date(student.latest_attempt_date).toLocaleString() : 'N/A',
                     'Status': student.has_attempted ? 'Attempted' : 'Not Attempted'
                 }));
@@ -1032,10 +1041,11 @@ const CourseReports = () => {
                     document.body.removeChild(link);
                     window.URL.revokeObjectURL(url);
                 } else {
-                    const ws = XLSX.utils.json_to_sheet(exportData);
-                    const wb = XLSX.utils.book_new();
-                    XLSX.utils.book_append_sheet(wb, ws, 'Test Results');
-                    XLSX.writeFile(wb, `${testName}_filtered_results.xlsx`);
+                    await exportTestResultsExcel({
+                        testName,
+                        students: dataToExport,
+                        filename: `${testName}_${format === 'complete' ? 'complete' : 'filtered'}_results.xlsx`
+                    });
                 }
                 
                 success(`Test results exported successfully! (${dataToExport.length} students)`);

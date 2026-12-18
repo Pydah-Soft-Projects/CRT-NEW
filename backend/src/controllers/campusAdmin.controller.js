@@ -445,6 +445,7 @@ exports.getOnlineTestAttempts = async (req, res) => {
         roll_number: student.roll_number || '',
         campus_name: student.college_name || '',
         course_name: student.course_name || '',
+        branch_name: student.branch_name || '',
         batch_name: student.batch_name || '',
         has_attempted: shapedAttempts.length > 0,
         attempt_count: shapedAttempts.length,
